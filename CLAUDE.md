@@ -13,6 +13,7 @@
 - Mettre à jour la colonne "Statut" du tableau de développement quand une étape est terminée
 - En cas de doute sur une fonctionnalité, demander confirmation avant de coder
 - **Ne jamais push automatiquement** — uniquement quand l'utilisateur le demande explicitement
+- **Git** : repo privé `https://github.com/aisyntaxy/cs-stratbook`, une seule branche `main` → `git push origin main`
 
 ---
 
@@ -43,7 +44,8 @@ Application web de création de **strat book Counter-Strike 2** pour une équipe
 ```
 cs-stratbook/
 ├── app/
-│   ├── page.tsx               ← Liste des strats (le strat book)
+│   ├── page.tsx               ← Accueil : un dossier par map du map pool
+│   ├── map/[map]/page.tsx     ← Dossier d'une map : liste de ses strats (components/StratList.tsx)
 │   └── strat/[id]/page.tsx    ← Éditeur d'une strat
 ├── components/
 │   ├── StratEditor.tsx        ← Écran éditeur (outils + map + timeline + inspecteur)
@@ -54,6 +56,7 @@ cs-stratbook/
 │   ├── types.ts               ← Types Strat, StratElement, Side…
 │   ├── maps.ts                ← Config des maps (radar, échelle, rayons utilitaires)
 │   └── storage.ts             ← Sauvegarde (localStorage → Supabase à l'étape 3)
+├── scripts/                   ← Extraction des radars depuis les fichiers de CS2
 └── public/maps/               ← Radars des maps (ex: de_dust2.png)
 ```
 
@@ -76,10 +79,10 @@ cs-stratbook/
 | 1 | Setup Next.js + CLAUDE.md | ✅ Terminé |
 | 2 | Éditeur de strat sur Dust2 (local) : utilitaires, chemins, timeline, preview | ✅ Terminé (v0) |
 | 3 | Supabase : comptes, équipe, strats partagées | ✅ Terminé |
-| 4 | Lineups : upload image/vidéo (Supabase Storage) | ⏳ À faire |
-| 5 | Autres maps du map pool | ⏳ À faire |
+| 4 | Lineups : upload image/vidéo (Supabase Storage) | ✅ Terminé |
+| 5 | Autres maps du map pool (7 maps Active Duty + dossiers par map) | ✅ Terminé |
 | 6 | Mode présentation / animation du round | ⏳ À faire |
-| 7 | GitHub + Vercel | ⏳ À faire |
+| 7 | GitHub + Vercel | 🔄 GitHub ✅ — Vercel à faire |
 
 ---
 
@@ -87,13 +90,27 @@ cs-stratbook/
 
 - **Next.js épinglé en 16.1.6** (comme stock-boutique) : Windows Smart App Control bloque le binaire natif `@next/swc-win32-x64-msvc` des versions plus récentes (« An Application Control policy has blocked this file »). Ne pas mettre à jour Next sans vérifier que `npm run dev` démarre. ESLint reste en v9.
 - **Next.js 16** : lire `node_modules/next/dist/docs/` en cas de doute (voir AGENTS.md). `params` des pages est une Promise.
-- **Radar** : l'image doit être placée dans `public/maps/de_dust2.png` (carrée, 1024×1024). À extraire des fichiers du jeu (CS2 → `pak01_dir.vpk` → `panorama/images/overheadmaps/de_dust2_radar_psd.png`) avec Source 2 Viewer. Sans image, l'éditeur affiche une grille.
+- **Radars** : `public/maps/<map>.png` (1024×1024), extraites directement des fichiers de CS2 installé, sans outil externe :
+  ```bash
+  G="C:/Program Files (x86)/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo"
+  node scripts/vpk-extract.mjs "$G" "panorama/images/overheadmaps/de_mirage_radar_psd.vtex_c" tmp.vtex_c
+  node scripts/vtex-to-png.mjs tmp.vtex_c public/maps/de_mirage.png
+  node scripts/vpk-extract.mjs "$G" "resource/overviews/de_mirage.txt" tmp.txt   # → valeur "scale" pour lib/maps.ts
+  ```
+  `vtex-to-png.mjs` gère le format BGRA8888 compressé LZ4 (celui des radars CS2). Sans image, l'éditeur affiche une grille.
+  Dust2 : scale 4.4, pos_x -2476, pos_y 3239.
 - **Rayon des smokes** : ~144 unités en jeu, converti via l'échelle de la radar (`scale` dans `lib/maps.ts`).
 - **Stockage** : tout passe par `lib/storage.ts` (Supabase, table `strats`).
 - **Supabase** : schéma complet dans `supabase/schema.sql` (à coller dans le SQL Editor, relançable). Tables `teams`, `team_members`, `strats` avec vraies clés étrangères. Sécurité 100 % RLS via `is_team_member()` / `is_team_owner()` ; création / rejoindre une équipe uniquement par les fonctions `create_team()` / `join_team()`.
 - **Clés** : nouveau format Supabase → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`). La secret key n'est **pas** utilisée (pas de route API serveur pour l'instant).
 - **Auth** : email + mot de passe, page `/login`, `proxy.ts` redirige vers `/login` si pas connecté. Lien de confirmation email → `/auth/callback`. Site URL Supabase = `http://localhost:3001`.
 - **Équipe active** : mémorisée dans le navigateur (`localStorage` `cs-stratbook:team`), gérée dans `lib/team.ts`. Page `/equipe` : créer / rejoindre par code / membres / quitter.
+- **Clips de lineup** : bucket Supabase Storage privé `lineups` (SQL : `supabase/02-storage-lineups.sql`), chemin `<team_id>/<strat_id>/<uuid>.<ext>`, 50 Mo max, lus via liens signés (1 h) dans `lib/clips.ts`. Champ `clipPath` sur les utilitaires. Les clips sont supprimés avec l'élément ou la strat.
+- **Chemins** : points de contrôle stockés simplifiés (RDP), affichés en courbe Catmull-Rom (`lib/geometry.ts`) — même courbe pour l'affichage, l'animation et le calcul de durée. Tracé à main levée uniquement (clic maintenu). Les points qui mordent sur un mur sont légèrement recentrés (`lib/walkmask.ts` : murs = pixels transparents de la radar, champ de distance 256×256, déplacement max ~2 % de la map) puis lissés.
+- **Map pool** (déc. 2026, source : `gamemodes.txt` du jeu + Premier) : Ancient, Anubis, Cache, Dust II, Inferno, Mirage, Nuke → `MAPS` / `MAP_POOL` dans `lib/maps.ts`. `scale` et centres des spawns (`CTSpawn_x/y`, `TSpawn_x/y`) lus dans `resource/overviews/<map>.txt`. Étages : `lowerLevels` dans `MapConfig` (Nuke : `de_nuke_lower.png`, même repère que la radar principale), champ `level` sur les éléments (absent = niveau principal), bouton Haut/Bas sur la map, spawns uniquement sur le niveau principal. Anubis : `CTSpawn` du fichier overview faux → spawns CT placés d'après la zone verte de la radar. Pour une nouvelle map : extraire radar + overview (commandes ci-dessus), placer 5 spawns par camp dans la zone verte de la radar.
+- **Spawns** : on parle en « Spawn 1-5 » (champ `player` = numéro du spawn ; `players` = rôle facultatif, les anciens « Joueur N » sont ignorés via `spawnRole()`). 5 positions par camp dans `MAPS[...].spawns` (Dust2 : réparties à égale distance dans les zones vertes de la radar). Un tracé commencé sur un carré de spawn part pile du spawn et lui est attribué. Tous les éléments (stuffs et chemins) sont masqués sauf ceux du spawn cliqué (`focusSpawn`), les sélectionnés, et tout pendant la lecture du round ou avec le bouton « Afficher tous les stuffs » (`showAll`).
+- **Joueurs placés** : élément `kind: "player"` (position + spawn + temps « en place à » + nom + note), outil Joueur (touche J), rond numéroté à la couleur du spawn, déplaçable. Direction du regard `facing` (degrés, 0 = droite, 90 = bas) : cône de vision ; se règle en cliquant-glissant à la pose, avec la poignée blanche (joueur seul sélectionné) (pas de réglage dans l’inspecteur). Helpers communs : `ELEMENT_LABELS`, `ELEMENT_ICONS`, `elementColor()`, `isUtility()`.
+- **Sélection** : `selectedIds` (multi), rectangle de sélection sur la map, Shift+clic, Ctrl+A, Suppr.
 - **Édition simultanée** : pas encore gérée (le dernier qui enregistre gagne). À faire plus tard avec Supabase Realtime.
 
 ---

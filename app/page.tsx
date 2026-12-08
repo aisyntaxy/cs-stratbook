@@ -3,17 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { MAPS } from "@/lib/maps";
-import { createStrat, deleteStrat, listStrats } from "@/lib/storage";
+import { IconUsers } from "@/components/icons";
+import { MAPS, MAP_POOL } from "@/lib/maps";
+import { listStrats } from "@/lib/storage";
 import { Team, getCurrentTeam } from "@/lib/team";
-import { STRAT_TYPES, Side, Strat, UTILITY_LABELS } from "@/lib/types";
+import { Strat } from "@/lib/types";
 
-export default function StratBookPage() {
+// Accueil du strat book : un dossier par map du map pool
+export default function MapFoldersPage() {
   const router = useRouter();
   const [team, setTeam] = useState<Team | null>(null);
   const [strats, setStrats] = useState<Strat[] | null>(null);
-  const [side, setSide] = useState<Side | "all">("all");
-  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -26,108 +26,62 @@ export default function StratBookPage() {
       .catch((e: Error) => setError(e.message));
   }, [router]);
 
-  async function create(s: Side) {
-    if (!team) return;
-    try {
-      const strat = await createStrat(team.id, s);
-      router.push(`/strat/${strat.id}`);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
-  const shown = (strats ?? []).filter((s) => side === "all" || s.side === side);
-
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Strat book</h1>
-          <p className="text-sm text-zinc-400">
-            {team?.name ?? "…"} · {MAPS.de_dust2.name} ·{" "}
-            <Link href="/equipe" className="text-emerald-400 hover:underline">Équipe</Link>
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => create("T")} className="rounded bg-amber-600 px-4 py-2 font-semibold hover:bg-amber-500">
-            + Strat T
-          </button>
-          <button onClick={() => create("CT")} className="rounded bg-sky-600 px-4 py-2 font-semibold hover:bg-sky-500">
-            + Setup CT
-          </button>
-        </div>
+    <div className="mx-auto w-full max-w-6xl space-y-6 p-6">
+      <header>
+        <h1 className="text-3xl font-extrabold tracking-tight">Strat book</h1>
+        <p className="mt-1 flex items-center gap-2 text-sm text-muted">
+          <span className="font-semibold text-ink">{team?.name ?? "…"}</span>
+          <span className="h-1 w-1 rounded-full bg-line-strong" />
+          Map pool Active Duty
+          <span className="h-1 w-1 rounded-full bg-line-strong" />
+          <Link href="/equipe" className="flex items-center gap-1 text-accent hover:underline">
+            <IconUsers className="h-3.5 w-3.5" /> Équipe
+          </Link>
+        </p>
       </header>
 
-      <div className="flex gap-2 text-sm">
-        {(["all", "T", "CT"] as const).map((s) => (
-          <button
-            key={s}
-            onClick={() => setSide(s)}
-            className={`rounded px-3 py-1 ${side === s ? "bg-zinc-700" : "bg-zinc-900 text-zinc-400"}`}
-          >
-            {s === "all" ? "Toutes" : s}
-          </button>
-        ))}
-      </div>
+      {error && <p className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{error}</p>}
 
-      {error && <p className="rounded bg-red-950 p-2 text-sm text-red-300">{error}</p>}
-
-      {strats === null ? (
-        <p className="text-zinc-500">Chargement…</p>
-      ) : shown.length === 0 ? (
-        <p className="text-zinc-500">Aucune strat pour l&apos;instant. Crée ta première strat avec les boutons en haut.</p>
-      ) : (
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {shown.map((s) => {
-            const counts = s.elements.reduce<Record<string, number>>((acc, el) => {
-              acc[el.kind] = (acc[el.kind] ?? 0) + 1;
-              return acc;
-            }, {});
-            return (
-              <li key={s.id} className="rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <Link href={`/strat/${s.id}`} className="font-semibold hover:text-emerald-400">
-                    {s.name}
-                  </Link>
-                  <span className={`rounded px-2 text-xs font-bold ${s.side === "T" ? "bg-amber-700" : "bg-sky-700"}`}>
-                    {s.side}
-                  </span>
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {MAP_POOL.map((id) => {
+          const map = MAPS[id];
+          const mine = strats?.filter((s) => s.map === id) ?? [];
+          const t = mine.filter((s) => s.side === "T").length;
+          const ct = mine.length - t;
+          return (
+            <li key={id}>
+              <Link
+                href={`/map/${id}`}
+                className="group block overflow-hidden rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20 transition hover:-translate-y-0.5 hover:border-line-strong"
+              >
+                <div className="relative aspect-square overflow-hidden bg-ground">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={map.radar}
+                    alt={`Radar de ${map.name}`}
+                    className="h-full w-full object-contain p-3 opacity-80 transition duration-300 group-hover:scale-105 group-hover:opacity-100"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-panel via-transparent to-transparent" />
                 </div>
-                <p className="mt-1 text-xs text-zinc-400">
-                  {STRAT_TYPES.find((t) => t.value === s.type)?.label} ·{" "}
-                  {(["smoke", "flash", "molotov", "he"] as const)
-                    .filter((k) => counts[k])
-                    .map((k) => `${counts[k]} ${UTILITY_LABELS[k].toLowerCase()}`)
-                    .join(", ") || "aucun utilitaire"}
-                  {counts.path ? ` · ${counts.path} chemin(s)` : ""}
-                </p>
-                {s.description && <p className="mt-2 line-clamp-2 text-sm text-zinc-300">{s.description}</p>}
-                <div className="mt-3 flex justify-end">
-                  {confirmId === s.id ? (
-                    <span className="flex gap-2 text-xs">
-                      <button
-                        onClick={async () => {
-                          await deleteStrat(s.id);
-                          setStrats((list) => list?.filter((x) => x.id !== s.id) ?? null);
-                          setConfirmId(null);
-                        }}
-                        className="text-red-400 hover:underline"
-                      >
-                        Confirmer la suppression
-                      </button>
-                      <button onClick={() => setConfirmId(null)} className="text-zinc-400">Annuler</button>
-                    </span>
+                <div className="flex items-center justify-between gap-2 p-4 pt-1">
+                  <h2 className="text-lg font-bold">{map.name}</h2>
+                  {strats === null ? (
+                    <span className="text-xs text-muted">…</span>
+                  ) : mine.length === 0 ? (
+                    <span className="text-xs text-muted">Vide</span>
                   ) : (
-                    <button onClick={() => setConfirmId(s.id)} className="text-xs text-zinc-500 hover:text-red-400">
-                      Supprimer
-                    </button>
+                    <span className="flex gap-1 text-[11px] font-semibold">
+                      {t > 0 && <span className="rounded-md bg-t-soft px-2 py-0.5 text-t">{t} T</span>}
+                      {ct > 0 && <span className="rounded-md bg-ct-soft px-2 py-0.5 text-ct">{ct} CT</span>}
+                    </span>
                   )}
                 </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

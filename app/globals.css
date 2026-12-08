@@ -1,8 +1,29 @@
 @import "tailwindcss";
 
+/* ------------------------------------------------------------------
+   Thème : bleu nuit, cartes arrondies, T = ambre, CT = bleu ciel
+   Utilisable en Tailwind : bg-panel, border-line, text-muted, bg-accent…
+------------------------------------------------------------------- */
 @theme inline {
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-jakarta);
   --font-mono: var(--font-geist-mono);
+
+  --color-ground: #0a1122; /* fond de page */
+  --color-panel: #101a30; /* cartes / panneaux */
+  --color-raised: #17233f; /* éléments posés sur une carte */
+  --color-line: #1f2c4a; /* bordures */
+  --color-line-strong: #2d3d63;
+  --color-muted: #8494b8; /* texte secondaire */
+  --color-ink: #e8edf7; /* texte principal */
+
+  --color-accent: #7c8cff; /* sélection, focus, actions principales */
+  --color-accent-soft: #232b5c;
+  --color-t: #f5a742;
+  --color-t-soft: #3b2a14;
+  --color-ct: #58b4ff;
+  --color-ct-soft: #12304f;
+  --color-ok: #3fcf8e;
+  --color-danger: #f0616d;
 }
 
 :root {
@@ -10,18 +31,44 @@
 }
 
 body {
-  background: #09090b;
-  color: #f4f4f5;
+  background:
+    radial-gradient(1200px 600px at 15% -10%, #16235066, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #1d1a4a55, transparent 60%),
+    var(--color-ground);
+  background-attachment: fixed;
+  color: var(--color-ink);
+  font-feature-settings: "ss01", "cv11";
 }
 
 .input {
   width: 100%;
-  border-radius: 0.375rem;
-  border: 1px solid #3f3f46;
-  background: #18181b;
-  padding: 0.375rem 0.625rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-ground);
+  padding: 0.5rem 0.75rem;
   outline: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.input:hover {
+  border-color: var(--color-line-strong);
 }
 .input:focus {
-  border-color: #10b981;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgb(124 140 255 / 0.18);
+}
+
+/* Petit titre de section */
+.label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+/* Barres de défilement discrètes */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
 }

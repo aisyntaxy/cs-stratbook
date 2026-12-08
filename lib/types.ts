@@ -14,7 +14,9 @@ export type UtilityElement = {
   from?: Point; // position du lanceur (optionnel)
   time: number; // secondes depuis le début du round
   label?: string; // ex: "Smoke CT"
-  lineupUrl?: string; // image ou vidéo du lineup
+  lineupUrl?: string; // lien externe (YouTube, image…)
+  clipPath?: string; // clip uploadé dans Supabase Storage (bucket "lineups")
+  level?: number; // étage (absent = niveau principal ; 1 = niveau inférieur de Nuke)
   note?: string;
 };
 
@@ -26,11 +28,28 @@ export type PathElement = {
   startTime: number;
   endTime: number;
   style: "rush" | "walk";
+  level?: number; // étage (absent = niveau principal)
   label?: string;
   note?: string;
 };
 
-export type StratElement = UtilityElement | PathElement;
+// Position d'un joueur sur la map (ex : où il hold, où il se place à tel moment)
+export type PlayerElement = {
+  id: string;
+  kind: "player";
+  player: PlayerSlot;
+  at: Point;
+  time: number; // secondes depuis le début du round : moment où il est en place
+  facing?: number; // direction du regard en degrés, sur la radar (0 = droite, 90 = bas, 180 = gauche, -90 = haut)
+  level?: number; // étage (absent = niveau principal)
+  label?: string; // ex: "Hold long", "Entry"
+  note?: string;
+};
+
+export type StratElement = UtilityElement | PathElement | PlayerElement;
+
+// Éléments posés en un point (stuffs + joueurs), par opposition aux chemins
+export type PointElement = UtilityElement | PlayerElement;
 
 export type Strat = {
   id: string;
@@ -46,6 +65,18 @@ export type Strat = {
 };
 
 export const PLAYER_SLOTS: PlayerSlot[] = [1, 2, 3, 4, 5];
+
+// Rôle / pseudo facultatif d'un spawn (les anciens noms par défaut « Joueur N » sont ignorés)
+export function spawnRole(players: Record<PlayerSlot, string>, slot: PlayerSlot) {
+  const name = players[slot]?.trim() ?? "";
+  return /^joueur \d$/i.test(name) ? "" : name;
+}
+
+// Nom affiché : « Spawn 2 » ou « Spawn 2 · AWP »
+export function spawnName(players: Record<PlayerSlot, string>, slot: PlayerSlot) {
+  const role = spawnRole(players, slot);
+  return role ? `Spawn ${slot} · ${role}` : `Spawn ${slot}`;
+}
 
 export const PLAYER_COLORS: Record<PlayerSlot, string> = {
   1: "#60a5fa", // bleu
@@ -72,6 +103,14 @@ export const UTILITY_LABELS: Record<UtilityKind, string> = {
   he: "HE",
 };
 
+// Couleur de chaque type d'utilitaire (timeline, déroulé, miniatures)
+export const UTILITY_COLORS: Record<UtilityKind, string> = {
+  smoke: "#c9ced6",
+  flash: "#f4e27a",
+  molotov: "#f08a3c",
+  he: "#e5534b",
+};
+
 // Durée d'effet en secondes (pour la preview dans la timeline)
 export const UTILITY_DURATION: Record<UtilityKind, number> = {
   smoke: 18,
@@ -81,3 +120,21 @@ export const UTILITY_DURATION: Record<UtilityKind, number> = {
 };
 
 export const ROUND_DURATION = 115; // 1:55
+
+// ---- Helpers communs à tous les types d'éléments ----
+export type ElementKind = StratElement["kind"];
+
+export const ELEMENT_LABELS: Record<ElementKind, string> = {
+  ...UTILITY_LABELS,
+  path: "Chemin",
+  player: "Joueur",
+};
+
+export function isUtility(el: StratElement): el is UtilityElement {
+  return el.kind !== "path" && el.kind !== "player";
+}
+
+// Couleur de l'icône : couleur du stuff, ou couleur du spawn pour un chemin / un joueur
+export function elementColor(el: StratElement) {
+  return isUtility(el) ? UTILITY_COLORS[el.kind] : PLAYER_COLORS[el.player];
+}

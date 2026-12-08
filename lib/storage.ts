@@ -76,16 +76,16 @@ export async function deleteStrat(id: string): Promise<void> {
   if (error) throw error;
 }
 
-export async function createStrat(teamId: string, side: Side): Promise<Strat> {
+export async function createStrat(teamId: string, side: Side, map: string = DEFAULT_MAP): Promise<Strat> {
   const { data, error } = await createClient()
     .from("strats")
     .insert({
       team_id: teamId,
       name: side === "T" ? "Nouvelle strat T" : "Nouveau setup CT",
-      map: DEFAULT_MAP,
+      map,
       side,
       type: side === "T" ? "exec" : "setup",
-      players: { 1: "Joueur 1", 2: "Joueur 2", 3: "Joueur 3", 4: "Joueur 4", 5: "Joueur 5" },
+      players: { 1: "", 2: "", 3: "", 4: "", 5: "" }, // rôle / pseudo facultatif de chaque spawn
       elements: [],
     })
     .select()

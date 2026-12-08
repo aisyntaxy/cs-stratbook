@@ -57,23 +57,23 @@ export default function TeamPage() {
     }
   }
 
-  if (loading) return <div className="p-8 text-zinc-500">Chargement…</div>;
+  if (loading) return <div className="p-8 text-muted">Chargement…</div>;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6 p-6">
       <header className="flex items-center justify-between">
         {team ? (
-          <Link href="/" className="text-sm text-zinc-400 hover:text-white">← Strat book</Link>
+          <Link href="/" className="text-sm text-muted hover:text-white">← Strat book</Link>
         ) : (
           <span />
         )}
-        <button onClick={signOut} className="text-sm text-zinc-400 hover:text-white">Se déconnecter</button>
+        <button onClick={signOut} className="text-sm text-muted hover:text-white">Se déconnecter</button>
       </header>
 
-      {error && <p className="rounded bg-red-950 p-2 text-sm text-red-300">{error}</p>}
+      {error && <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">{error}</p>}
 
       {team && (
-        <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950 p-5">
+        <section className="space-y-4 rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-2xl font-bold">{team.name}</h1>
             {teams.length > 1 && (
@@ -93,23 +93,23 @@ export default function TeamPage() {
           </div>
 
           <div>
-            <p className="text-xs text-zinc-400">Code d&apos;invitation — à envoyer à tes coéquipiers</p>
+            <p className="text-xs text-muted">Code d&apos;invitation — à envoyer à tes coéquipiers</p>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <code className="rounded bg-zinc-900 px-3 py-1.5 font-mono text-xl tracking-widest">{team.inviteCode}</code>
+              <code className="rounded-lg bg-raised px-3 py-1.5 font-mono text-xl tracking-widest">{team.inviteCode}</code>
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(team.inviteCode);
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
                 }}
-                className="rounded bg-zinc-800 px-3 py-1.5 text-sm hover:bg-zinc-700"
+                className="rounded-lg bg-raised px-3 py-1.5 text-sm hover:bg-line-strong"
               >
                 {copied ? "Copié ✓" : "Copier"}
               </button>
               {team.role === "owner" && (
                 <button
                   onClick={() => run(() => regenerateInviteCode(team.id))}
-                  className="rounded bg-zinc-800 px-3 py-1.5 text-sm hover:bg-zinc-700"
+                  className="rounded-lg bg-raised px-3 py-1.5 text-sm hover:bg-line-strong"
                   title="L'ancien code ne marchera plus"
                 >
                   Nouveau code
@@ -119,12 +119,12 @@ export default function TeamPage() {
           </div>
 
           <div>
-            <p className="mb-2 text-xs text-zinc-400">Membres ({members.length})</p>
+            <p className="mb-2 text-xs text-muted">Membres ({members.length})</p>
             <ul className="space-y-1">
               {members.map((m) => (
-                <li key={m.userId} className="flex justify-between rounded bg-zinc-900 px-3 py-1.5 text-sm">
+                <li key={m.userId} className="flex justify-between rounded-lg bg-raised px-3 py-1.5 text-sm">
                   <span>{m.pseudo || "Sans pseudo"}</span>
-                  <span className="text-xs text-zinc-500">{m.role === "owner" ? "Propriétaire" : "Membre"}</span>
+                  <span className="text-xs text-muted">{m.role === "owner" ? "Propriétaire" : "Membre"}</span>
                 </li>
               ))}
             </ul>
@@ -133,13 +133,13 @@ export default function TeamPage() {
           <div className="text-right">
             {confirmLeave ? (
               <span className="space-x-3 text-sm">
-                <button onClick={() => run(() => leaveTeam(team.id))} className="text-red-400 hover:underline">
+                <button onClick={() => run(() => leaveTeam(team.id))} className="text-danger hover:underline">
                   Confirmer : quitter {team.name}
                 </button>
-                <button onClick={() => setConfirmLeave(false)} className="text-zinc-400">Annuler</button>
+                <button onClick={() => setConfirmLeave(false)} className="text-muted">Annuler</button>
               </span>
             ) : (
-              <button onClick={() => setConfirmLeave(true)} className="text-sm text-zinc-500 hover:text-red-400">
+              <button onClick={() => setConfirmLeave(true)} className="text-sm text-muted hover:text-danger">
                 Quitter l&apos;équipe
               </button>
             )}
@@ -150,12 +150,12 @@ export default function TeamPage() {
       {!team && (
         <div>
           <h1 className="text-2xl font-bold">Bienvenue !</h1>
-          <p className="text-sm text-zinc-400">Crée ton équipe ou rejoins celle de tes coéquipiers avec leur code.</p>
+          <p className="text-sm text-muted">Crée ton équipe ou rejoins celle de tes coéquipiers avec leur code.</p>
         </div>
       )}
 
       <label className="block space-y-1">
-        <span className="text-xs text-zinc-400">Ton pseudo dans l&apos;équipe</span>
+        <span className="text-xs text-muted">Ton pseudo dans l&apos;équipe</span>
         <input className="input" placeholder="Ex : s1mple" value={pseudo} onChange={(e) => setPseudo(e.target.value)} />
       </label>
 
@@ -165,11 +165,11 @@ export default function TeamPage() {
             e.preventDefault();
             run(() => createTeam(teamName, pseudo));
           }}
-          className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950 p-4"
+          className="space-y-2 rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20 p-4"
         >
           <h2 className="font-semibold">Créer une équipe</h2>
           <input className="input" required placeholder="Nom de l'équipe" value={teamName} onChange={(e) => setTeamName(e.target.value)} />
-          <button className="w-full rounded bg-emerald-600 py-1.5 font-semibold hover:bg-emerald-500">Créer</button>
+          <button className="w-full rounded-xl bg-accent py-2 font-bold text-ground hover:brightness-110">Créer</button>
         </form>
 
         <form
@@ -177,7 +177,7 @@ export default function TeamPage() {
             e.preventDefault();
             run(() => joinTeam(code, pseudo));
           }}
-          className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950 p-4"
+          className="space-y-2 rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20 p-4"
         >
           <h2 className="font-semibold">Rejoindre une équipe</h2>
           <input
@@ -187,7 +187,7 @@ export default function TeamPage() {
             value={code}
             onChange={(e) => setCode(e.target.value)}
           />
-          <button className="w-full rounded bg-sky-600 py-1.5 font-semibold hover:bg-sky-500">Rejoindre</button>
+          <button className="w-full rounded-xl bg-ct py-2 font-bold text-ground hover:brightness-110">Rejoindre</button>
         </form>
       </div>
     </div>

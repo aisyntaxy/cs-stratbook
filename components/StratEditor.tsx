@@ -5,10 +5,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import MapCanvas, { Tool } from "./MapCanvas";
 import Timeline, { formatClock } from "./Timeline";
 import Inspector from "./Inspector";
-import { MAPS } from "@/lib/maps";
+import ClipPreview from "./ClipPreview";
+import {
+  IconBack,
+  IconFlash,
+  IconHE,
+  IconMolotov,
+  IconPath,
+  IconSelect,
+  IconSmoke,
+  IconTrash,
+  ELEMENT_ICONS,
+  IconPlayer,
+} from "./icons";
+import { deleteClips } from "@/lib/clips";
+import { dedupe, dist, pathLength, simplify, smooth } from "@/lib/geometry";
+import { DEFAULT_MAP, getMap, mapLevels } from "@/lib/maps";
+import { WalkMask, fitToFloor, loadWalkMask } from "@/lib/walkmask";
 import { getStrat, newId, saveStrat } from "@/lib/storage";
 import {
   PLAYER_COLORS,
+  spawnName,
+  spawnRole,
   PLAYER_SLOTS,
   PathElement,
   PlayerSlot,
@@ -17,29 +35,39 @@ import {
   STRAT_TYPES,
   Strat,
   StratElement,
+  elementColor,
+  isUtility,
   UTILITY_LABELS,
   UtilityKind,
 } from "@/lib/types";
 
-const TOOLS: { id: Tool; label: string; key: string }[] = [
-  { id: "select", label: "Sélection", key: "V" },
-  { id: "smoke", label: "Smoke", key: "S" },
-  { id: "flash", label: "Flash", key: "F" },
-  { id: "molotov", label: "Molotov", key: "M" },
-  { id: "he", label: "HE", key: "H" },
-  { id: "path", label: "Chemin", key: "P" },
+const TOOLS: { id: Tool; label: string; key: string; Icon: React.FC<{ className?: string }> }[] = [
+  { id: "select", label: "Sélection", key: "V", Icon: IconSelect },
+  { id: "smoke", label: "Smoke", key: "S", Icon: IconSmoke },
+  { id: "flash", label: "Flash", key: "F", Icon: IconFlash },
+  { id: "molotov", label: "Molotov", key: "M", Icon: IconMolotov },
+  { id: "he", label: "HE", key: "H", Icon: IconHE },
+  { id: "path", label: "Chemin", key: "P", Icon: IconPath },
+  { id: "player", label: "Joueur", key: "J", Icon: IconPlayer },
 ];
 
 // Vitesses en unités/seconde (couteau sorti / shift)
 const SPEED = { rush: 250, walk: 130 };
+
+const card = "rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20";
 
 export default function StratEditor({ id }: { id: string }) {
   const [strat, setStrat] = useState<Strat | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [tool, setTool] = useState<Tool>("select");
   const [player, setPlayer] = useState<PlayerSlot>(1);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draftPath, setDraftPath] = useState<Point[]>([]);
+  // Spawn dont on affiche les chemins (null = aucun, pour ne pas surcharger la map)
+  const [focusSpawn, setFocusSpawn] = useState<PlayerSlot | null>(null);
+  // « Afficher tous les stuffs » : montre les stuffs et chemins de tous les spawns
+  const [showAll, setShowAll] = useState(false);
+  // Étage affiché (0 = niveau principal ; 1 = niveau inférieur, ex : Nuke)
+  const [level, setLevel] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [previewTime, setPreviewTime] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [saved, setSaved] = useState<true | false | "error">(true);
@@ -81,48 +109,99 @@ export default function StratEditor({ id }: { id: string }) {
     [update],
   );
 
-  const map = MAPS[strat?.map ?? "de_dust2"];
-  const selected = strat?.elements.find((e) => e.id === selectedId) ?? null;
+  const map = getMap(strat?.map ?? DEFAULT_MAP);
+  const levels = mapLevels(map);
+  const radar = levels[level]?.radar ?? map.radar;
+  // champ « étage » à ajouter aux nouveaux éléments (rien sur le niveau principal)
+  const levelField = level > 0 ? { level } : {};
+  // les spawns sont sur le niveau principal
+  const spawns = strat && level === 0 ? map.spawns[strat.side] : [];
 
-  const finishPath = useCallback(() => {
-    // le double-clic ajoute des points en double : on les retire
-    const raw = draftPath;
-    const pts = raw.filter((p, i) => i === 0 || Math.hypot(p.x - raw[i - 1].x, p.y - raw[i - 1].y) > 0.005);
-    setDraftPath([]);
-    if (pts.length >= 2) {
-      {
-        const length = pts.slice(1).reduce((acc, p, i) => acc + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0);
-        const seconds = (length * map.scale * 1024) / SPEED.rush;
-        const start = previewTime ?? 0;
-        const el: PathElement = {
-          id: newId(),
-          kind: "path",
-          player,
-          points: pts,
-          startTime: start,
-          endTime: Math.min(ROUND_DURATION, Math.round((start + seconds) * 2) / 2),
-          style: "rush",
-        };
-        setElements((els) => [...els, el]);
-        setSelectedId(el.id);
+  // Zones praticables de l'étage affiché (sert à recentrer les tracés qui mordent sur un mur)
+  const walkMask = useRef<WalkMask | null>(null);
+  useEffect(() => {
+    walkMask.current = null;
+    loadWalkMask(radar).then((m) => (walkMask.current = m));
+  }, [radar]);
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
+  const selected = strat?.elements.find((e) => e.id === selectedId) ?? null;
+  // Sélection depuis la liste / la timeline : on passe à l'étage de l'élément
+  const selectOne = useCallback(
+    (id: string | null) => {
+      setSelectedIds(id ? [id] : []);
+      const el = strat?.elements.find((e) => e.id === id);
+      if (el) setLevel(el.level ?? 0);
+    },
+    [strat?.elements],
+  );
+  const deleteSelected = useCallback(() => {
+    // supprime aussi les clips uploadés des éléments effacés
+    const clips = (strat?.elements ?? []).flatMap((el) =>
+      selectedIds.includes(el.id) && isUtility(el) && el.clipPath ? [el.clipPath] : [],
+    );
+    deleteClips(clips);
+    setElements((els) => els.filter((el) => !selectedIds.includes(el.id)));
+    setSelectedIds([]);
+  }, [selectedIds, setElements, strat?.elements]);
+
+  // Crée un chemin à partir d'un tracé à main levée
+  const commitPath = useCallback(
+    (raw: Point[]) => {
+      const pts = dedupe(raw);
+      if (pts.length < 2) return;
+      // Tracé commencé sur un carré de spawn : il part pile du spawn et appartient à ce spawn
+      let slot = player;
+      const near = spawns
+        .map((p, i) => ({ i, d: dist(p, pts[0]) }))
+        .sort((a, b) => a.d - b.d)[0];
+      if (near && near.d < 0.025) {
+        slot = (near.i + 1) as PlayerSlot;
+        pts[0] = spawns[near.i];
+        setPlayer(slot);
       }
-    }
-  }, [draftPath, map.scale, player, previewTime, setElements]);
+      // durée calculée sur la vraie longueur de la courbe lissée
+      const length = pathLength(smooth(pts));
+      const seconds = (length * map.scale * 1024) / SPEED.rush;
+      const start = previewTime ?? 0;
+      const el: PathElement = {
+        id: newId(),
+        kind: "path",
+        player: slot,
+        points: pts,
+        startTime: start,
+        endTime: Math.min(ROUND_DURATION, Math.round((start + seconds) * 2) / 2),
+        style: "rush",
+        ...levelField,
+      };
+      setElements((els) => [...els, el]);
+      setSelectedIds([el.id]);
+      setFocusSpawn(slot); // on garde visibles les chemins du spawn qu'on vient de tracer
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- levelField et spawns dérivent de `level` et `strat`
+    [map, player, previewTime, setElements, strat, level],
+  );
 
   function handleMapClick(p: Point) {
-    if (tool === "path") {
-      setDraftPath((pts) => [...pts, p]);
-      return;
-    }
     if (tool === "setFrom") {
-      if (selectedId) setElements((els) => els.map((e) => (e.id === selectedId && e.kind !== "path" ? { ...e, from: p } : e)));
+      if (selectedId) setElements((els) => els.map((e) => (e.id === selectedId && isUtility(e) ? { ...e, from: p } : e)));
       setTool("select");
       return;
     }
     if (tool === "select") return;
-    const el: StratElement = { id: newId(), kind: tool as UtilityKind, player, at: p, time: previewTime ?? 0 };
+    const el: StratElement = { id: newId(), kind: tool as UtilityKind, player, at: p, time: previewTime ?? 0, ...levelField };
     setElements((els) => [...els, el]);
-    setSelectedId(el.id);
+    setSelectedIds([el.id]);
+    setFocusSpawn(player); // le stuff qu'on vient de poser reste visible
+  }
+
+  function chooseTool(t: Tool) {
+    setTool(t);
+  }
+
+  // Clic sur un spawn : il devient le spawn actif, et on affiche / masque ses stuffs et chemins
+  function pickSpawn(slot: PlayerSlot) {
+    setPlayer(slot);
+    setFocusSpawn((f) => (f === slot ? null : slot));
   }
 
   // Raccourcis clavier
@@ -131,149 +210,277 @@ export default function StratEditor({ id }: { id: string }) {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
-        setDraftPath([]);
-        setSelectedId(null);
+        setSelectedIds([]);
+        setFocusSpawn(null);
         setTool("select");
-      } else if (e.key === "Enter" && tool === "path") finishPath();
-      else if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
-        setElements((els) => els.filter((el) => el.id !== selectedId));
-        setSelectedId(null);
-      } else if (/^[1-5]$/.test(e.key)) setPlayer(Number(e.key) as PlayerSlot);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length) deleteSelected();
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        // Ctrl+A : tout sélectionner
+        e.preventDefault();
+        setTool("select");
+        setSelectedIds(strat?.elements.map((el) => el.id) ?? []);
+      } else if (e.ctrlKey || e.metaKey || e.altKey) return;
+      else if (/^[1-5]$/.test(e.key)) {
+        setPlayer(Number(e.key) as PlayerSlot);
+        setFocusSpawn(Number(e.key) as PlayerSlot);
+      }
       else {
         const t = TOOLS.find((t) => t.key === e.key.toUpperCase());
-        if (t) {
-          setDraftPath([]);
-          setTool(t.id);
-        }
+        if (t) chooseTool(t.id);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tool, selectedId, finishPath, setElements]);
+  }, [selectedIds, deleteSelected, strat?.elements]);
 
   if (notFound)
     return (
       <div className="p-8">
-        Strat introuvable. <Link href="/" className="text-emerald-400 underline">Retour au strat book</Link>
+        Strat introuvable.{" "}
+        <Link href="/" className="text-accent underline">
+          Retour au strat book
+        </Link>
       </div>
     );
-  if (!strat) return <div className="p-8 text-zinc-500">Chargement…</div>;
+  if (!strat) return <div className="p-8 text-sm text-muted">Chargement…</div>;
 
-  const sorted = [...strat.elements].sort(
-    (a, b) => (a.kind === "path" ? a.startTime : a.time) - (b.kind === "path" ? b.startTime : b.time),
-  );
+  const timeOf = (el: StratElement) => (el.kind === "path" ? el.startTime : el.time);
+  const sorted = [...strat.elements].sort((a, b) => timeOf(a) - timeOf(b));
 
   return (
-    <div className="grid min-h-screen grid-cols-1 gap-4 p-4 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
-      {/* Colonne gauche : infos de la strat + outils */}
+    <div className="grid min-h-screen grid-cols-1 gap-4 p-4 lg:grid-cols-[272px_minmax(0,1fr)_330px]">
+      {/* ---------- Colonne gauche : infos de la strat + outils + joueurs ---------- */}
       <aside className="space-y-4">
-        <div className="flex items-center justify-between">
-          <Link href="/" className="text-sm text-zinc-400 hover:text-white">← Strat book</Link>
-          <span className={`text-xs ${saved === "error" ? "text-red-400" : "text-zinc-500"}`}>
-            {saved === "error" ? "⚠ Erreur d'enregistrement" : saved ? "✓ Enregistré" : "Enregistrement…"}
+        <div className="flex items-center justify-between px-1">
+          <Link href={`/map/${map.id}`} className="flex items-center gap-1.5 text-sm text-muted hover:text-ink">
+            <IconBack className="h-4 w-4" /> Strat book
+          </Link>
+          <span
+            className={`flex items-center gap-1.5 text-xs ${
+              saved === "error" ? "text-danger" : saved ? "text-ok" : "text-muted"
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${saved === "error" ? "bg-danger" : saved ? "bg-ok" : "bg-muted animate-pulse"}`} />
+            {saved === "error" ? "Erreur" : saved ? "Enregistré" : "Enregistrement…"}
           </span>
         </div>
-        <input
-          className="input text-lg font-semibold"
-          value={strat.name}
-          onChange={(e) => update((s) => ({ ...s, name: e.target.value }))}
-        />
-        <div className="flex gap-2">
-          {(["T", "CT"] as const).map((side) => (
-            <button
-              key={side}
-              onClick={() => update((s) => ({ ...s, side }))}
-              className={`flex-1 rounded py-1 font-bold ${
-                strat.side === side ? (side === "T" ? "bg-amber-600" : "bg-sky-600") : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {side}
-            </button>
-          ))}
-        </div>
-        <select
-          className="input"
-          value={strat.type}
-          onChange={(e) => update((s) => ({ ...s, type: e.target.value as Strat["type"] }))}
-        >
-          {STRAT_TYPES.map((t) => (
-            <option key={t.value} value={t.value}>{t.label}</option>
-          ))}
-        </select>
-        <textarea
-          className="input min-h-20"
-          placeholder="Description, appels, plan B…"
-          value={strat.description}
-          onChange={(e) => update((s) => ({ ...s, description: e.target.value }))}
-        />
 
-        <div>
-          <h4 className="mb-2 text-xs uppercase text-zinc-500">Outils</h4>
-          <div className="grid grid-cols-2 gap-1">
-            {TOOLS.map((t) => (
+        <section className={`${card} space-y-3 p-4`}>
+          <input
+            className="input text-lg font-bold"
+            value={strat.name}
+            onChange={(e) => update((s) => ({ ...s, name: e.target.value }))}
+            aria-label="Nom de la strat"
+          />
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-ground p-1">
+            {(["T", "CT"] as const).map((side) => (
               <button
-                key={t.id}
-                onClick={() => {
-                  setDraftPath([]);
-                  setTool(t.id);
-                }}
-                className={`rounded px-2 py-1.5 text-left text-sm ${tool === t.id ? "bg-emerald-700" : "bg-zinc-800 hover:bg-zinc-700"}`}
+                key={side}
+                onClick={() => update((s) => ({ ...s, side }))}
+                className={`rounded-lg py-1.5 text-sm font-bold transition ${
+                  strat.side === side
+                    ? side === "T"
+                      ? "bg-t text-ground shadow"
+                      : "bg-ct text-ground shadow"
+                    : "text-muted hover:text-ink"
+                }`}
               >
-                {t.label} <span className="float-right text-xs text-zinc-400">{t.key}</span>
+                {side}
               </button>
             ))}
           </div>
-          {tool === "path" && (
-            <p className="mt-2 text-xs text-zinc-400">
-              Clique pour poser des points. <b>Double-clic</b> ou <b>Entrée</b> pour terminer, <b>Échap</b> pour annuler.
-              {draftPath.length >= 2 && (
-                <button onClick={finishPath} className="ml-1 text-emerald-400 underline">Terminer</button>
-              )}
-            </p>
-          )}
-          {tool !== "select" && tool !== "path" && (
-            <p className="mt-2 text-xs text-zinc-400">
-              Placé à {previewTime === null ? "1:55" : formatClock(previewTime)} — bouge le curseur de la timeline pour changer.
-            </p>
-          )}
-        </div>
-
-        <div>
-          <h4 className="mb-2 text-xs uppercase text-zinc-500">Joueurs (touches 1-5)</h4>
-          <div className="space-y-1">
-            {PLAYER_SLOTS.map((slot) => (
-              <div key={slot} className="flex items-center gap-2">
-                <button
-                  onClick={() => setPlayer(slot)}
-                  className={`h-7 w-7 shrink-0 rounded text-xs font-bold text-zinc-950 ${player === slot ? "ring-2 ring-white" : "opacity-60"}`}
-                  style={{ background: PLAYER_COLORS[slot] }}
-                >
-                  {slot}
-                </button>
-                <input
-                  className="input py-1"
-                  value={strat.players[slot]}
-                  onChange={(e) => update((s) => ({ ...s, players: { ...s.players, [slot]: e.target.value } }))}
-                />
-              </div>
+          <select
+            className="input text-sm"
+            value={strat.type}
+            onChange={(e) => update((s) => ({ ...s, type: e.target.value as Strat["type"] }))}
+          >
+            {STRAT_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
             ))}
+          </select>
+          <textarea
+            className="input min-h-20 text-sm"
+            placeholder="Description, appels, plan B…"
+            value={strat.description}
+            onChange={(e) => update((s) => ({ ...s, description: e.target.value }))}
+          />
+        </section>
+
+        <section className={`${card} p-4`}>
+          <h4 className="label mb-2.5">Outils</h4>
+          <div className="grid grid-cols-2 gap-1.5">
+            {TOOLS.map(({ id, label, key, Icon }) => {
+              const active = tool === id || (id === "select" && tool === "setFrom");
+              return (
+                <button
+                  key={id}
+                  onClick={() => chooseTool(id)}
+                  className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
+                    active
+                      ? "bg-accent text-ground font-semibold shadow-lg shadow-accent/20"
+                      : "bg-raised text-ink hover:bg-line-strong"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="flex-1">{label}</span>
+                  <kbd className={`font-mono text-[10px] ${active ? "text-ground/70" : "text-muted"}`}>{key}</kbd>
+                </button>
+              );
+            })}
           </div>
-        </div>
+          {tool === "path" && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              <b className="text-ink">Maintiens le clic</b> et dessine le chemin d&apos;un geste. Relâche pour
+              terminer.
+            </p>
+          )}
+          {tool === "select" && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              Glisse sur la map pour sélectionner plusieurs éléments. <b className="text-ink">Shift+clic</b> pour
+              ajouter/retirer, <b className="text-ink">Ctrl+A</b> pour tout, <b className="text-ink">Suppr</b> pour
+              effacer.
+            </p>
+          )}
+          {tool === "setFrom" && (
+            <p className="mt-3 text-xs text-muted">Clique à l&apos;endroit d&apos;où la grenade est lancée.</p>
+          )}
+          {tool !== "select" && tool !== "path" && tool !== "setFrom" && tool !== "player" && (
+            <p className="mt-3 text-xs text-muted">
+              Lancée à <b className="font-mono text-ink">{formatClock(previewTime ?? 0)}</b> — bouge la timeline pour
+              changer le moment.
+            </p>
+          )}
+          {tool === "player" && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              Clique sur la map pour placer le joueur du spawn actif, ou <b className="text-ink">clique et glisse</b> pour
+              choisir où il regarde. En place à{" "}
+              <b className="font-mono text-ink">{formatClock(previewTime ?? 0)}</b>. Déplace-le ensuite avec l&apos;outil
+              Sélection.
+            </p>
+          )}
+        </section>
+
+        <section className={`${card} p-4`}>
+          <h4 className="label mb-1">Spawns · touches 1-5</h4>
+          <p className="mb-2.5 text-xs text-muted">Clique un spawn pour afficher ses stuffs et chemins sur la map.</p>
+          <button
+            onClick={() => setShowAll((v) => !v)}
+            className={`mb-2.5 flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+              showAll
+                ? "border-accent bg-accent-soft text-ink"
+                : "border-line text-muted hover:border-line-strong hover:text-ink"
+            }`}
+          >
+            <span className={`h-2 w-2 rounded-full ${showAll ? "bg-accent" : "bg-line-strong"}`} />
+            {showAll ? "Tous les stuffs affichés" : "Afficher tous les stuffs"}
+          </button>
+          <div className="space-y-1.5">
+            {PLAYER_SLOTS.map((slot) => {
+              const focused = focusSpawn === slot;
+              const paths = strat.elements.filter((el) => el.kind === "path" && el.player === slot).length;
+              return (
+                <div
+                  key={slot}
+                  className={`flex items-center gap-2 rounded-xl p-1 transition ${focused ? "bg-raised" : ""}`}
+                >
+                  <button
+                    onClick={() => pickSpawn(slot)}
+                    title={focused ? "Masquer ses chemins" : "Afficher ses chemins"}
+                    className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-bold text-ground transition ${
+                      focused ? "ring-2 ring-ink/80 ring-offset-2 ring-offset-panel" : "opacity-60 hover:opacity-100"
+                    }`}
+                    style={{ background: PLAYER_COLORS[slot] }}
+                  >
+                    Spawn {slot}
+                    {paths > 0 && (
+                      <span className="flex items-center gap-0.5 rounded bg-ground/25 px-1 py-px text-[10px]">
+                        <IconPath className="h-3 w-3" />
+                        {paths}
+                      </span>
+                    )}
+                  </button>
+                  <input
+                    className="input min-w-0 py-1.5 text-sm"
+                    placeholder="Rôle (facultatif)"
+                    value={spawnRole(strat.players, slot)}
+                    onChange={(e) => update((s) => ({ ...s, players: { ...s.players, [slot]: e.target.value } }))}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </aside>
 
-      {/* Centre : map + timeline */}
+      {/* ---------- Centre : map + timeline ---------- */}
       <main className="space-y-4">
-        <div className="mx-auto max-w-[min(100%,calc(100vh-260px))]">
+        <div className="relative mx-auto max-w-[min(100%,calc(100vh-320px))]">
+          {/* Choix de l'étage (maps à plusieurs niveaux, ex : Nuke) */}
+          {levels.length > 1 && (
+            <div className="absolute left-3 top-3 z-10 flex gap-1 rounded-xl border border-line bg-panel/95 p-1 shadow-xl shadow-black/40 backdrop-blur">
+              {levels.map((lv, i) => {
+                const count = strat.elements.filter((el) => (el.level ?? 0) === i).length;
+                return (
+                  <button
+                    key={lv.name}
+                    onClick={() => {
+                      setLevel(i);
+                      setSelectedIds([]);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition ${
+                      level === i ? "bg-accent text-ground" : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {lv.name}
+                    {count > 0 && <span className="ml-1.5 text-xs opacity-70">{count}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {/* Preview du clip du stuff sélectionné (clic → plein écran) */}
+          {selected && isUtility(selected) && selected.clipPath && (
+            <ClipPreview
+              clipPath={selected.clipPath}
+              color={PLAYER_COLORS[selected.player]}
+              title={`${UTILITY_LABELS[selected.kind]}${selected.label ? ` ${selected.label}` : ""} · ${spawnName(strat.players, selected.player)} · ${formatClock(selected.time)}`}
+            />
+          )}
           <MapCanvas
             map={map}
             elements={strat.elements}
             tool={tool}
-            selectedId={selectedId}
-            draftPath={draftPath}
+            selectedIds={selectedIds}
             previewTime={previewTime}
+            spawns={spawns}
+            radar={radar}
+            level={level}
+            focusSpawn={focusSpawn}
+            showAll={showAll}
+            onSpawnClick={pickSpawn}
             onMapClick={handleMapClick}
-            onMapDoubleClick={finishPath}
-            onSelect={setSelectedId}
+            onFreehandPath={(pts) => commitPath(simplify(fitToFloor(pts, walkMask.current)))}
+            onSelectionChange={setSelectedIds}
+            activePlayer={player}
+            onPlacePlayer={(at, facing) => {
+              const el: StratElement = {
+                id: newId(),
+                kind: "player",
+                player,
+                at,
+                facing,
+                time: previewTime ?? 0,
+                ...levelField,
+              };
+              setElements((els) => [...els, el]);
+              setSelectedIds([el.id]);
+              setFocusSpawn(player); // le joueur qu'on vient de poser reste visible
+            }}
+            onRotatePlayer={(eid, facing) =>
+              setElements((els) => els.map((e) => (e.id === eid && e.kind === "player" ? { ...e, facing } : e)))
+            }
             onMoveUtility={(eid, p) =>
               setElements((els) => els.map((e) => (e.id === eid && e.kind !== "path" ? { ...e, at: p } : e)))
             }
@@ -284,54 +491,112 @@ export default function StratEditor({ id }: { id: string }) {
           players={strat.players}
           previewTime={previewTime}
           playing={playing}
-          selectedId={selectedId}
+          selectedIds={selectedIds}
           onPreviewTime={setPreviewTime}
           onPlaying={setPlaying}
-          onSelect={setSelectedId}
+          onSelect={selectOne}
         />
       </main>
 
-      {/* Droite : inspecteur ou déroulé */}
-      <aside className="rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+      {/* ---------- Droite : inspecteur ou déroulé ---------- */}
+      <aside className={`${card} h-fit p-4 lg:sticky lg:top-4`}>
         {selected ? (
-          <Inspector
-            element={selected}
-            players={strat.players}
-            settingFrom={tool === "setFrom"}
-            onSetFrom={() => setTool("setFrom")}
-            onChange={(el) => setElements((els) => els.map((e) => (e.id === el.id ? el : e)))}
-            onDelete={() => {
-              setElements((els) => els.filter((e) => e.id !== selected.id));
-              setSelectedId(null);
-            }}
-          />
+          <>
+            <button
+              onClick={() => setSelectedIds([])}
+              className="mb-4 flex items-center gap-1 text-xs text-muted hover:text-ink"
+            >
+              <IconBack className="h-3 w-3" /> Déroulé du round
+            </button>
+            <Inspector
+              element={selected}
+              players={strat.players}
+              settingFrom={tool === "setFrom"}
+              teamId={strat.teamId}
+              stratId={strat.id}
+              onSetFrom={() => setTool("setFrom")}
+              onChange={(el) => setElements((els) => els.map((e) => (e.id === el.id ? el : e)))}
+              onDelete={deleteSelected}
+            />
+          </>
         ) : (
-          <div className="space-y-3 text-sm">
-            <h3 className="text-base font-semibold">Déroulé du round</h3>
-            {sorted.length === 0 && (
-              <p className="text-zinc-500">
+          <div className="space-y-3">
+            <h3 className="text-base font-bold">Déroulé du round</h3>
+            {selectedIds.length > 1 && (
+              <div className="flex items-center gap-2 rounded-xl border border-accent/40 bg-accent-soft p-2.5">
+                <span className="flex-1 text-sm">
+                  <b>{selectedIds.length}</b> éléments sélectionnés
+                </span>
+                <button
+                  onClick={() => setSelectedIds([])}
+                  className="rounded-lg px-2.5 py-1 text-xs text-muted hover:text-ink"
+                >
+                  Annuler
+                </button>
+                <button
+                  onClick={deleteSelected}
+                  className="flex items-center gap-1.5 rounded-lg bg-danger px-3 py-1 text-xs font-bold text-ground hover:brightness-110"
+                >
+                  <IconTrash className="h-3.5 w-3.5" /> Supprimer
+                </button>
+              </div>
+            )}
+            {sorted.length === 0 ? (
+              <p className="rounded-xl bg-ground p-4 text-sm leading-relaxed text-muted">
                 Choisis un outil à gauche et clique sur la map pour poser une smoke ou tracer un chemin.
               </p>
+            ) : (
+              <ol className="space-y-1">
+                {sorted.map((el) => {
+                  const Icon = ELEMENT_ICONS[el.kind];
+                  const color = elementColor(el);
+                  return (
+                    <li key={el.id}>
+                      <button
+                        onClick={(e) =>
+                          e.shiftKey || e.ctrlKey || e.metaKey
+                            ? setSelectedIds((ids) =>
+                                ids.includes(el.id) ? ids.filter((x) => x !== el.id) : [...ids, el.id],
+                              )
+                            : selectOne(el.id)
+                        }
+                        className={`flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition ${
+                          selectedIds.includes(el.id) ? "bg-accent-soft" : "hover:bg-raised"
+                        }`}
+                      >
+                        <span className="w-9 font-mono text-xs text-muted">{formatClock(timeOf(el))}</span>
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                          style={{ background: `${PLAYER_COLORS[el.player]}22`, color }}
+                        >
+                          <Icon className="h-4 w-4" />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-sm">
+                          <span className="font-semibold" style={{ color: PLAYER_COLORS[el.player] }}>
+                            {spawnName(strat.players, el.player)}
+                          </span>{" "}
+                          <span className="text-muted">
+                            {el.kind === "path"
+                              ? el.style === "rush"
+                                ? "rush"
+                                : "se déplace"
+                              : el.kind === "player"
+                                ? "en position"
+                                : UTILITY_LABELS[el.kind].toLowerCase()}
+                          </span>
+                          {el.label ? <span> {el.label}</span> : null}
+                          {el.level ? (
+                            <span className="ml-1 rounded bg-raised px-1 text-[10px] text-muted">
+                              {levels[el.level]?.name ?? "étage"}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
             )}
-            <ol className="space-y-1">
-              {sorted.map((el) => (
-                <li key={el.id}>
-                  <button
-                    onClick={() => setSelectedId(el.id)}
-                    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-zinc-900"
-                  >
-                    <span className="font-mono text-xs text-zinc-400">
-                      {formatClock(el.kind === "path" ? el.startTime : el.time)}
-                    </span>
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: PLAYER_COLORS[el.player] }} />
-                    <span className="truncate">
-                      {strat.players[el.player]} — {el.kind === "path" ? (el.style === "rush" ? "rush" : "se déplace") : UTILITY_LABELS[el.kind]}
-                      {el.label ? ` ${el.label}` : ""}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
           </div>
         )}
       </aside>
