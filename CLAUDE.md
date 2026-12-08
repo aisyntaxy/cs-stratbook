@@ -23,7 +23,8 @@ Application web de création de **strat book Counter-Strike 2** pour une équipe
 - Éditeur visuel sur la radar de la map : smokes, flashs, molotovs, HE, chemins de rush
 - Preview des smokes (zone couverte + lineup image / vidéo)
 - Timings par joueur (T et CT) avec une timeline qu'on peut faire défiler
-- Strat book partagé avec l'équipe (Supabase — étape 3)
+- Strat book partagé avec l'équipe (Supabase), rangé par map
+- Spawns 1-5, joueurs placés avec cône de vision, clips de lineup
 
 ---
 
@@ -33,8 +34,8 @@ Application web de création de **strat book Counter-Strike 2** pour une équipe
 |---|---|
 | Pages + API | Next.js 16 (App Router, TypeScript) |
 | Styles | Tailwind CSS 4 |
-| Dessin sur la map | SVG (coordonnées normalisées 0 → 1) |
-| Base de données + Auth | Supabase (étape 3) |
+| Dessin sur la map | SVG (viewBox 0 → 1000, coordonnées stockées normalisées 0 → 1) |
+| Base de données + Auth + Storage | Supabase |
 | Hébergement | Vercel (plus tard) |
 
 ---
@@ -45,17 +46,29 @@ Application web de création de **strat book Counter-Strike 2** pour une équipe
 cs-stratbook/
 ├── app/
 │   ├── page.tsx               ← Accueil : un dossier par map du map pool
-│   ├── map/[map]/page.tsx     ← Dossier d'une map : liste de ses strats (components/StratList.tsx)
+│   ├── map/[map]/page.tsx     ← Dossier d'une map (id = de_dust2, de_nuke…) → components/StratList.tsx
+│   ├── login/ · equipe/ · auth/callback/  ← Connexion, gestion d'équipe
 │   └── strat/[id]/page.tsx    ← Éditeur d'une strat
 ├── components/
 │   ├── StratEditor.tsx        ← Écran éditeur (outils + map + timeline + inspecteur)
 │   ├── MapCanvas.tsx          ← Radar + dessin SVG des éléments
-│   ├── Timeline.tsx           ← Curseur de temps + lignes par joueur
-│   └── Inspector.tsx          ← Détail de l'élément sélectionné (timing, lineup…)
+│   ├── Timeline.tsx           ← Point glissable (temps) + une ligne par spawn
+│   ├── StratList.tsx          ← Liste des strats d'une map (filtres T/CT, recherche)
+│   ├── StratThumbnail.tsx     ← Mini-aperçu d'une strat dans la liste
+│   ├── ClipPreview.tsx        ← Aperçu du clip en bas à gauche de la map + plein écran
+│   ├── ClipUploader.tsx       ← Envoi d'un clip de lineup (inspecteur)
+│   ├── Inspector.tsx          ← Détail de l'élément sélectionné (timing, lineup…)
+│   └── icons.tsx              ← Icônes SVG + ELEMENT_ICONS
 ├── lib/
 │   ├── types.ts               ← Types Strat, StratElement, Side…
 │   ├── maps.ts                ← Config des maps (radar, échelle, rayons utilitaires)
-│   └── storage.ts             ← Sauvegarde (localStorage → Supabase à l'étape 3)
+│   ├── storage.ts             ← Lecture / sauvegarde des strats (Supabase)
+│   ├── team.ts                ← Équipe active
+│   ├── supabase/              ← Clients Supabase (navigateur + serveur)
+│   ├── clips.ts               ← Upload + liens signés des clips (Storage)
+│   ├── geometry.ts            ← Simplification RDP + courbe Catmull-Rom
+│   └── walkmask.ts            ← Murs de la radar → recentrage des tracés
+├── supabase/                  ← schema.sql + 02-storage-lineups.sql (à coller dans le SQL Editor)
 ├── scripts/                   ← Extraction des radars depuis les fichiers de CS2
 └── public/maps/               ← Radars des maps (ex: de_dust2.png)
 ```
@@ -110,6 +123,8 @@ cs-stratbook/
 - **Map pool** (déc. 2026, source : `gamemodes.txt` du jeu + Premier) : Ancient, Anubis, Cache, Dust II, Inferno, Mirage, Nuke → `MAPS` / `MAP_POOL` dans `lib/maps.ts`. `scale` et centres des spawns (`CTSpawn_x/y`, `TSpawn_x/y`) lus dans `resource/overviews/<map>.txt`. Étages : `lowerLevels` dans `MapConfig` (Nuke : `de_nuke_lower.png`, même repère que la radar principale), champ `level` sur les éléments (absent = niveau principal), bouton Haut/Bas sur la map, spawns uniquement sur le niveau principal. Anubis : `CTSpawn` du fichier overview faux → spawns CT placés d'après la zone verte de la radar. Pour une nouvelle map : extraire radar + overview (commandes ci-dessus), placer 5 spawns par camp dans la zone verte de la radar.
 - **Spawns** : on parle en « Spawn 1-5 » (champ `player` = numéro du spawn ; `players` = rôle facultatif, les anciens « Joueur N » sont ignorés via `spawnRole()`). 5 positions par camp dans `MAPS[...].spawns` (Dust2 : réparties à égale distance dans les zones vertes de la radar). Un tracé commencé sur un carré de spawn part pile du spawn et lui est attribué. Tous les éléments (stuffs et chemins) sont masqués sauf ceux du spawn cliqué (`focusSpawn`), les sélectionnés, et tout pendant la lecture du round ou avec le bouton « Afficher tous les stuffs » (`showAll`).
 - **Joueurs placés** : élément `kind: "player"` (position + spawn + temps « en place à » + nom + note), outil Joueur (touche J), rond numéroté à la couleur du spawn, déplaçable. Direction du regard `facing` (degrés, 0 = droite, 90 = bas) : cône de vision ; se règle en cliquant-glissant à la pose, avec la poignée blanche (joueur seul sélectionné) (pas de réglage dans l’inspecteur). Helpers communs : `ELEMENT_LABELS`, `ELEMENT_ICONS`, `elementColor()`, `isUtility()`.
+- **Timeline** : point rond à faire glisser sur un rail (ou clic sur la règle, pas de 0,5 s ; flèches ← → = 1 s une fois le point cliqué). `previewTime` = temps affiché, `null` = mode « Tout afficher » (point gris). La map n'affiche que ce qui existe à ce temps-là. Bouton « Jouer le round » = lecture en temps réel.
+- **Aperçu des clips** : quand un utilitaire avec clip est sélectionné, `ClipPreview` s'affiche en bas à gauche de la map (clic = plein écran, Échap pour fermer). Petit badge sur les utilitaires qui ont un clip. L'app ne recompresse pas les vidéos → la qualité dépend du fichier envoyé.
 - **Sélection** : `selectedIds` (multi), rectangle de sélection sur la map, Shift+clic, Ctrl+A, Suppr.
 - **Édition simultanée** : pas encore gérée (le dernier qui enregistre gagne). À faire plus tard avec Supabase Realtime.
 
