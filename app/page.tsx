@@ -1,69 +1,133 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { MAPS } from "@/lib/maps";
+import { createStrat, deleteStrat, listStrats } from "@/lib/storage";
+import { Team, getCurrentTeam } from "@/lib/team";
+import { STRAT_TYPES, Side, Strat, UTILITY_LABELS } from "@/lib/types";
+
+export default function StratBookPage() {
+  const router = useRouter();
+  const [team, setTeam] = useState<Team | null>(null);
+  const [strats, setStrats] = useState<Strat[] | null>(null);
+  const [side, setSide] = useState<Side | "all">("all");
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getCurrentTeam()
+      .then(async ({ team }) => {
+        if (!team) return router.replace("/equipe");
+        setTeam(team);
+        setStrats(await listStrats(team.id));
+      })
+      .catch((e: Error) => setError(e.message));
+  }, [router]);
+
+  async function create(s: Side) {
+    if (!team) return;
+    try {
+      const strat = await createStrat(team.id, s);
+      router.push(`/strat/${strat.id}`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const shown = (strats ?? []).filter((s) => side === "all" || s.side === side);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <div className="mx-auto max-w-5xl space-y-6 p-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">Strat book</h1>
+          <p className="text-sm text-zinc-400">
+            {team?.name ?? "…"} · {MAPS.de_dust2.name} ·{" "}
+            <Link href="/equipe" className="text-emerald-400 hover:underline">Équipe</Link>
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className="flex gap-2">
+          <button onClick={() => create("T")} className="rounded bg-amber-600 px-4 py-2 font-semibold hover:bg-amber-500">
+            + Strat T
+          </button>
+          <button onClick={() => create("CT")} className="rounded bg-sky-600 px-4 py-2 font-semibold hover:bg-sky-500">
+            + Setup CT
+          </button>
         </div>
-      </main>
+      </header>
+
+      <div className="flex gap-2 text-sm">
+        {(["all", "T", "CT"] as const).map((s) => (
+          <button
+            key={s}
+            onClick={() => setSide(s)}
+            className={`rounded px-3 py-1 ${side === s ? "bg-zinc-700" : "bg-zinc-900 text-zinc-400"}`}
+          >
+            {s === "all" ? "Toutes" : s}
+          </button>
+        ))}
+      </div>
+
+      {error && <p className="rounded bg-red-950 p-2 text-sm text-red-300">{error}</p>}
+
+      {strats === null ? (
+        <p className="text-zinc-500">Chargement…</p>
+      ) : shown.length === 0 ? (
+        <p className="text-zinc-500">Aucune strat pour l&apos;instant. Crée ta première strat avec les boutons en haut.</p>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {shown.map((s) => {
+            const counts = s.elements.reduce<Record<string, number>>((acc, el) => {
+              acc[el.kind] = (acc[el.kind] ?? 0) + 1;
+              return acc;
+            }, {});
+            return (
+              <li key={s.id} className="rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <Link href={`/strat/${s.id}`} className="font-semibold hover:text-emerald-400">
+                    {s.name}
+                  </Link>
+                  <span className={`rounded px-2 text-xs font-bold ${s.side === "T" ? "bg-amber-700" : "bg-sky-700"}`}>
+                    {s.side}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-zinc-400">
+                  {STRAT_TYPES.find((t) => t.value === s.type)?.label} ·{" "}
+                  {(["smoke", "flash", "molotov", "he"] as const)
+                    .filter((k) => counts[k])
+                    .map((k) => `${counts[k]} ${UTILITY_LABELS[k].toLowerCase()}`)
+                    .join(", ") || "aucun utilitaire"}
+                  {counts.path ? ` · ${counts.path} chemin(s)` : ""}
+                </p>
+                {s.description && <p className="mt-2 line-clamp-2 text-sm text-zinc-300">{s.description}</p>}
+                <div className="mt-3 flex justify-end">
+                  {confirmId === s.id ? (
+                    <span className="flex gap-2 text-xs">
+                      <button
+                        onClick={async () => {
+                          await deleteStrat(s.id);
+                          setStrats((list) => list?.filter((x) => x.id !== s.id) ?? null);
+                          setConfirmId(null);
+                        }}
+                        className="text-red-400 hover:underline"
+                      >
+                        Confirmer la suppression
+                      </button>
+                      <button onClick={() => setConfirmId(null)} className="text-zinc-400">Annuler</button>
+                    </span>
+                  ) : (
+                    <button onClick={() => setConfirmId(s.id)} className="text-xs text-zinc-500 hover:text-red-400">
+                      Supprimer
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
