@@ -36,7 +36,7 @@ Application web de création de **strat book Counter-Strike 2** pour une équipe
 | Styles | Tailwind CSS 4 |
 | Dessin sur la map | SVG (viewBox 0 → 1000, coordonnées stockées normalisées 0 → 1) |
 | Base de données + Auth + Storage | Supabase |
-| Hébergement | Vercel (plus tard) |
+| Hébergement | Vercel → https://cs-stratbook.vercel.app (déploiement auto à chaque push sur `main`) |
 
 ---
 
@@ -95,7 +95,7 @@ cs-stratbook/
 | 4 | Lineups : upload image/vidéo (Supabase Storage) | ✅ Terminé |
 | 5 | Autres maps du map pool (7 maps Active Duty + dossiers par map) | ✅ Terminé |
 | 6 | Mode présentation / animation du round | ⏳ À faire |
-| 7 | GitHub + Vercel | 🔄 GitHub ✅ — Vercel à faire |
+| 7 | GitHub + Vercel | ✅ Terminé — https://cs-stratbook.vercel.app |
 
 ---
 
@@ -116,7 +116,8 @@ cs-stratbook/
 - **Stockage** : tout passe par `lib/storage.ts` (Supabase, table `strats`).
 - **Supabase** : schéma complet dans `supabase/schema.sql` (à coller dans le SQL Editor, relançable). Tables `teams`, `team_members`, `strats` avec vraies clés étrangères. Sécurité 100 % RLS via `is_team_member()` / `is_team_owner()` ; création / rejoindre une équipe uniquement par les fonctions `create_team()` / `join_team()`.
 - **Clés** : nouveau format Supabase → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`). La secret key n'est **pas** utilisée (pas de route API serveur pour l'instant).
-- **Auth** : email + mot de passe, page `/login`, `proxy.ts` redirige vers `/login` si pas connecté. Lien de confirmation email → `/auth/callback`. Site URL Supabase = `http://localhost:3001`.
+- **Auth** : email + mot de passe, page `/login`, `proxy.ts` redirige vers `/login` si pas connecté. Lien de confirmation email → `/auth/callback` (adresse prise depuis `window.location.origin`). Supabase → Authentication → URL Configuration : Site URL = `https://cs-stratbook.vercel.app`, Redirect URLs = `https://cs-stratbook.vercel.app/**` + `http://localhost:3001/**`.
+- **Vercel** : projet `cs-stratbook` (équipe aisyntaxy's projects), variables `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (Production et Preview). Pas d'intégration Supabase Vercel.
 - **Équipe active** : mémorisée dans le navigateur (`localStorage` `cs-stratbook:team`), gérée dans `lib/team.ts`. Page `/equipe` : créer / rejoindre par code / membres / quitter.
 - **Clips de lineup** : bucket Supabase Storage privé `lineups` (SQL : `supabase/02-storage-lineups.sql`), chemin `<team_id>/<strat_id>/<uuid>.<ext>`, 50 Mo max, lus via liens signés (1 h) dans `lib/clips.ts`. Champ `clipPath` sur les utilitaires. Les clips sont supprimés avec l'élément ou la strat.
 - **Chemins** : points de contrôle stockés simplifiés (RDP), affichés en courbe Catmull-Rom (`lib/geometry.ts`) — même courbe pour l'affichage, l'animation et le calcul de durée. Tracé à main levée uniquement (clic maintenu). Les points qui mordent sur un mur sont légèrement recentrés (`lib/walkmask.ts` : murs = pixels transparents de la radar, champ de distance 256×256, déplacement max ~2 % de la map) puis lissés.
