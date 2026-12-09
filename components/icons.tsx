@@ -106,3 +106,11 @@ export const IconPlayer = ({ className }: P) => (
 
 // Icône de n'importe quel élément (stuff, chemin, joueur)
 export const ELEMENT_ICONS = { ...UTILITY_ICONS, path: IconPath, player: IconPlayer };
+
+// Flèche « annuler » (retournée horizontalement pour « rétablir »)
+export const IconUndo = ({ className }: P) => (
+  <svg {...base} className={className}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </svg>
+);

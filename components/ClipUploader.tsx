@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ACCEPTED, deleteClips, getClipUrl, isVideoPath, uploadClip } from "@/lib/clips";
+import { ACCEPTED, getClipUrl, isVideoPath, uploadClip } from "@/lib/clips";
 
 type Props = {
   clipPath?: string;
@@ -38,9 +38,7 @@ export default function ClipUploader({ clipPath, teamId, stratId, onChange }: Pr
     setUploading(true);
     try {
       const path = await uploadClip(teamId, stratId, file);
-      const old = clipPath;
       onChange(path);
-      if (old) deleteClips([old]);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -84,7 +82,6 @@ export default function ClipUploader({ clipPath, teamId, stratId, onChange }: Pr
           </button>
           <button
             onClick={() => {
-              deleteClips([clipPath]);
               onChange(undefined);
             }}
             className="rounded-lg border border-line px-3 text-sm text-muted hover:border-danger hover:text-danger"

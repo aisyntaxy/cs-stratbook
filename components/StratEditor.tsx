@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { RefObject, useCallback, useEffect, useRef, useState } from "react";
 import MapCanvas, { Tool } from "./MapCanvas";
 import Timeline, { formatClock } from "./Timeline";
 import Inspector from "./Inspector";
 import ClipPreview from "./ClipPreview";
 import {
   IconBack,
+  IconUndo,
   IconFlash,
   IconHE,
   IconMolotov,
@@ -18,7 +19,6 @@ import {
   ELEMENT_ICONS,
   IconPlayer,
 } from "./icons";
-import { deleteClips } from "@/lib/clips";
 import { dedupe, dist, offsetPath, pathLength, simplify, smooth } from "@/lib/geometry";
 import { DEFAULT_MAP, getMap, mapLevels } from "@/lib/maps";
 import { WalkMask, fitToFloor, loadWalkMask } from "@/lib/walkmask";
@@ -55,6 +55,8 @@ const TOOLS: { id: Tool; label: string; key: string; Icon: React.FC<{ className?
 const SPEED = { rush: 250, walk: 130 };
 // Écart entre les chemins quand plusieurs spawns prennent le même tracé (≈ 1,5 % de la map)
 const GROUP_SPACING = 0.016;
+// Nombre max d'étapes gardées pour Ctrl+Z
+const HISTORY_LIMIT = 100;
 
 const card = "rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20";
 
@@ -137,15 +139,55 @@ export default function StratEditor({ id }: { id: string }) {
     },
     [strat?.elements],
   );
+  // Les clips des éléments effacés restent dans le Storage : Ctrl+Z doit pouvoir les retrouver.
+  // Ils sont supprimés avec la strat (dossier entier).
   const deleteSelected = useCallback(() => {
-    // supprime aussi les clips uploadés des éléments effacés
-    const clips = (strat?.elements ?? []).flatMap((el) =>
-      selectedIds.includes(el.id) && isUtility(el) && el.clipPath ? [el.clipPath] : [],
-    );
-    deleteClips(clips);
     setElements((els) => els.filter((el) => !selectedIds.includes(el.id)));
     setSelectedIds([]);
-  }, [selectedIds, setElements, strat?.elements]);
+  }, [selectedIds, setElements]);
+
+  // ---------- Annuler / rétablir (Ctrl+Z / Ctrl+Y) ----------
+  // past = états précédents, future = états annulés. Une action continue (glisser un stuff,
+  // taper un nom) ne fait qu'une seule étape : les changements à moins de 500 ms d'écart sont regroupés.
+  const past = useRef<Strat[]>([]);
+  const future = useRef<Strat[]>([]);
+  const current = useRef<Strat | null>(null);
+  const groupUntil = useRef(0);
+  const fromHistory = useRef(false);
+  const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
+  useEffect(() => {
+    if (!strat || current.current === strat) return;
+    const before = current.current;
+    current.current = strat;
+    if (!before || fromHistory.current) {
+      fromHistory.current = false;
+      return;
+    }
+    // un clic sur un stuff sans le bouger recrée la strat à l'identique : pas une vraie étape
+    if (JSON.stringify(before) === JSON.stringify(strat)) return;
+    const now = Date.now();
+    if (now > groupUntil.current) {
+      past.current.push(before);
+      if (past.current.length > HISTORY_LIMIT) past.current.shift();
+      future.current = [];
+      setHistorySize({ past: past.current.length, future: 0 });
+    }
+    groupUntil.current = now + 500;
+  }, [strat]);
+
+  const travel = useCallback((from: RefObject<Strat[]>, to: RefObject<Strat[]>) => {
+    const target = from.current.pop();
+    if (!target || !current.current) return;
+    to.current.push(current.current);
+    fromHistory.current = true;
+    groupUntil.current = 0;
+    setStrat(target);
+    // on garde la sélection seulement pour les éléments qui existent encore
+    setSelectedIds((ids) => ids.filter((id) => target.elements.some((el) => el.id === id)));
+    setHistorySize({ past: past.current.length, future: future.current.length });
+  }, []);
+  const undo = useCallback(() => travel(past, future), [travel]);
+  const redo = useCallback(() => travel(future, past), [travel]);
 
   // Crée un chemin à partir d'un tracé à main levée
   const commitPath = useCallback(
@@ -247,7 +289,15 @@ export default function StratEditor({ id }: { id: string }) {
         setFocusSpawns([]);
         setTool("select");
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length) deleteSelected();
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        // Ctrl+Z : annuler
+        e.preventDefault();
+        undo();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) {
+        // Ctrl+Y (ou Ctrl+Maj+Z) : rétablir
+        e.preventDefault();
+        redo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
         // Ctrl+A : tout sélectionner
         e.preventDefault();
         setTool("select");
@@ -265,7 +315,7 @@ export default function StratEditor({ id }: { id: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedIds, deleteSelected, strat?.elements]);
+  }, [selectedIds, deleteSelected, strat?.elements, undo, redo]);
 
   if (notFound)
     return (
@@ -289,6 +339,24 @@ export default function StratEditor({ id }: { id: string }) {
           <Link href={`/map/${map.id}`} className="flex items-center gap-1.5 text-sm text-muted hover:text-ink">
             <IconBack className="h-4 w-4" /> Strat book
           </Link>
+          <span className="ml-auto mr-3 flex gap-1">
+            <button
+              onClick={undo}
+              disabled={historySize.past === 0}
+              title="Annuler (Ctrl+Z)"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-line text-muted transition hover:border-line-strong hover:text-ink disabled:opacity-30"
+            >
+              <IconUndo className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={redo}
+              disabled={historySize.future === 0}
+              title="Rétablir (Ctrl+Y)"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-line text-muted transition hover:border-line-strong hover:text-ink disabled:opacity-30"
+            >
+              <IconUndo className="h-3.5 w-3.5 -scale-x-100" />
+            </button>
+          </span>
           <span
             className={`flex items-center gap-1.5 text-xs ${
               saved === "error" ? "text-danger" : saved ? "text-ok" : "text-muted"
