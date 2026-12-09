@@ -52,12 +52,16 @@ type Rect = { a: Point; b: Point };
 export default function MapCanvas(props: Props) {
   const { map, elements, tool, selectedIds, previewTime, spawns, focusSpawns, showAll } = props;
 
-  // Éléments visibles : uniquement ceux de l'étage affiché, et parmi eux ceux des spawns choisis,
-  // ceux sélectionnés, et tout pendant la lecture du round ou si « Afficher tous les stuffs » est activé.
-  // Sans spawn choisi : rien (bouger la timeline ne fait plus tout réapparaître).
+  // Éléments visibles (uniquement ceux de l'étage affiché) :
+  // - « Afficher tous les stuffs » ou élément sélectionné → visible
+  // - spawn(s) choisi(s) → seulement leurs éléments, même en déroulant la timeline
+  // - aucun spawn choisi → tout le round quand on déroule la timeline ou qu'on la joue, sinon rien
+  const timelineActive = props.playing || previewTime !== null;
   const isVisible = (el: StratElement) =>
     (el.level ?? 0) === props.level &&
-    (showAll || props.playing || focusSpawns.includes(el.player) || selectedIds.includes(el.id));
+    (showAll ||
+      selectedIds.includes(el.id) ||
+      (focusSpawns.length > 0 ? focusSpawns.includes(el.player) : timelineActive));
   const svgRef = useRef<SVGSVGElement>(null);
   const [radarOk, setRadarOk] = useState<boolean | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
