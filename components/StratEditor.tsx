@@ -19,7 +19,7 @@ import {
   IconPlayer,
 } from "./icons";
 import { deleteClips } from "@/lib/clips";
-import { dedupe, dist, pathLength, simplify, smooth } from "@/lib/geometry";
+import { dedupe, dist, offsetPath, pathLength, simplify, smooth } from "@/lib/geometry";
 import { DEFAULT_MAP, getMap, mapLevels } from "@/lib/maps";
 import { WalkMask, fitToFloor, loadWalkMask } from "@/lib/walkmask";
 import { getStrat, newId, saveStrat } from "@/lib/storage";
@@ -53,6 +53,8 @@ const TOOLS: { id: Tool; label: string; key: string; Icon: React.FC<{ className?
 
 // Vitesses en unités/seconde (couteau sorti / shift)
 const SPEED = { rush: 250, walk: 130 };
+// Écart entre les chemins quand plusieurs spawns prennent le même tracé (≈ 1,5 % de la map)
+const GROUP_SPACING = 0.016;
 
 const card = "rounded-2xl border border-line bg-panel/90 shadow-xl shadow-black/20";
 
@@ -160,13 +162,15 @@ export default function StratEditor({ id }: { id: string }) {
         slot = (near.i + 1) as PlayerSlot;
         setPlayer(slot);
       }
-      // Plusieurs spawns choisis (Shift+clic) : chacun reçoit le même chemin,
-      // qui part de son propre carré si le tracé a commencé sur un spawn
+      // Plusieurs spawns choisis (Shift+clic) : chacun reçoit le même chemin, légèrement décalé
+      // sur le côté pour qu'on voie tous les joueurs (sinon les tracés se superposent),
+      // et qui part de son propre carré si le tracé a commencé sur un spawn
       const group =
         focusSpawns.length > 1 ? [...new Set([...focusSpawns, slot])].sort() : [slot];
       const start = previewTime ?? 0;
-      const created: PathElement[] = group.map((s) => {
-        const points = [...pts];
+      const created: PathElement[] = group.map((s, i) => {
+        const shift = (i - (group.length - 1) / 2) * GROUP_SPACING;
+        const points = group.length > 1 ? fitToFloor(offsetPath(pts, shift), walkMask.current) : [...pts];
         if (fromSpawn && spawns[s - 1]) points[0] = spawns[s - 1];
         // durée calculée sur la vraie longueur de la courbe lissée
         const seconds = (pathLength(smooth(points)) * map.scale * 1024) / SPEED.rush;

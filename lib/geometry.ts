@@ -11,6 +11,19 @@ export function pathLength(pts: Point[]) {
   return total;
 }
 
+// Décale un chemin sur le côté (perpendiculairement à sa direction en chaque point).
+// Sert à poser le même chemin pour plusieurs joueurs sans que les tracés se superposent.
+export function offsetPath(pts: Point[], d: number): Point[] {
+  if (d === 0 || pts.length < 2) return pts.map((p) => ({ ...p }));
+  return pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const len = dist(a, b) || 1;
+    // normale = direction tournée de 90°
+    return { x: p.x - ((b.y - a.y) / len) * d, y: p.y + ((b.x - a.x) / len) * d };
+  });
+}
+
 // Retire les points quasi identiques qui se suivent (double-clic, tremblements)
 export function dedupe(pts: Point[], min = 0.005) {
   return pts.filter((p, i) => i === 0 || dist(p, pts[i - 1]) > min);
