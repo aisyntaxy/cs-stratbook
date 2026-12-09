@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import StratThumbnail from "@/components/StratThumbnail";
-import { IconBack, IconPath, IconTrash, IconUsers, UTILITY_ICONS } from "@/components/icons";
+import { IconBack, IconCopy, IconPath, IconTrash, IconUsers, UTILITY_ICONS } from "@/components/icons";
 import { deleteStratClips } from "@/lib/clips";
 import { getMap } from "@/lib/maps";
-import { createStrat, deleteStrat, listStrats } from "@/lib/storage";
+import { createStrat, deleteStrat, duplicateStrat, listStrats } from "@/lib/storage";
 import { Team, getCurrentTeam } from "@/lib/team";
 import { STRAT_TYPES, Side, Strat, UTILITY_COLORS } from "@/lib/types";
 
@@ -31,6 +31,7 @@ export default function StratList({ mapId }: { mapId: string }) {
   const [side, setSide] = useState<Side | "all">("all");
   const [search, setSearch] = useState("");
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [copyingId, setCopyingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const map = getMap(mapId);
 
@@ -52,6 +53,18 @@ export default function StratList({ mapId }: { mapId: string }) {
     } catch (e) {
       setError((e as Error).message);
     }
+  }
+
+  // Duplique la strat : la copie apparaît en tête de liste
+  async function duplicate(s: Strat) {
+    setCopyingId(s.id);
+    try {
+      const copy = await duplicateStrat(s);
+      setStrats((list) => [copy, ...(list ?? [])]);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setCopyingId(null);
   }
 
   const all = strats ?? [];
@@ -195,8 +208,20 @@ export default function StratList({ mapId }: { mapId: string }) {
                   </div>
                 </Link>
 
-                {/* Suppression (avec confirmation) */}
-                <div className="absolute right-3 top-3">
+                {/* Dupliquer + supprimer (avec confirmation) */}
+                <div className="absolute right-3 top-3 flex gap-1.5">
+                  {confirmId !== s.id && (
+                    <button
+                      onClick={() => duplicate(s)}
+                      disabled={copyingId !== null}
+                      title="Dupliquer la strat"
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel/90 text-muted backdrop-blur transition hover:border-accent hover:text-accent ${
+                        copyingId === s.id ? "animate-pulse opacity-100" : "opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      <IconCopy className="h-4 w-4" />
+                    </button>
+                  )}
                   {confirmId === s.id ? (
                     <span className="flex gap-1 rounded-xl border border-line bg-panel/95 p-1 text-xs backdrop-blur">
                       <button

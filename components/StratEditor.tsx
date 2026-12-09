@@ -61,8 +61,9 @@ export default function StratEditor({ id }: { id: string }) {
   const [notFound, setNotFound] = useState(false);
   const [tool, setTool] = useState<Tool>("select");
   const [player, setPlayer] = useState<PlayerSlot>(1);
-  // Spawn dont on affiche les chemins (null = aucun, pour ne pas surcharger la map)
-  const [focusSpawn, setFocusSpawn] = useState<PlayerSlot | null>(null);
+  // Spawns dont on affiche les stuffs et chemins (vide = rien, pour ne pas surcharger la map).
+  // Shift+clic pour en choisir plusieurs : un chemin tracé est alors donné à chacun.
+  const [focusSpawns, setFocusSpawns] = useState<PlayerSlot[]>([]);
   // « Afficher tous les stuffs » : montre les stuffs et chemins de tous les spawns
   const [showAll, setShowAll] = useState(false);
   // Étage affiché (0 = niveau principal ; 1 = niveau inférieur, ex : Nuke)
@@ -154,31 +155,38 @@ export default function StratEditor({ id }: { id: string }) {
       const near = spawns
         .map((p, i) => ({ i, d: dist(p, pts[0]) }))
         .sort((a, b) => a.d - b.d)[0];
-      if (near && near.d < 0.025) {
+      const fromSpawn = !!near && near.d < 0.025;
+      if (fromSpawn) {
         slot = (near.i + 1) as PlayerSlot;
-        pts[0] = spawns[near.i];
         setPlayer(slot);
       }
-      // durée calculée sur la vraie longueur de la courbe lissée
-      const length = pathLength(smooth(pts));
-      const seconds = (length * map.scale * 1024) / SPEED.rush;
+      // Plusieurs spawns choisis (Shift+clic) : chacun reçoit le même chemin,
+      // qui part de son propre carré si le tracé a commencé sur un spawn
+      const group =
+        focusSpawns.length > 1 ? [...new Set([...focusSpawns, slot])].sort() : [slot];
       const start = previewTime ?? 0;
-      const el: PathElement = {
-        id: newId(),
-        kind: "path",
-        player: slot,
-        points: pts,
-        startTime: start,
-        endTime: Math.min(ROUND_DURATION, Math.round((start + seconds) * 2) / 2),
-        style: "rush",
-        ...levelField,
-      };
-      setElements((els) => [...els, el]);
-      setSelectedIds([el.id]);
-      setFocusSpawn(slot); // on garde visibles les chemins du spawn qu'on vient de tracer
+      const created: PathElement[] = group.map((s) => {
+        const points = [...pts];
+        if (fromSpawn && spawns[s - 1]) points[0] = spawns[s - 1];
+        // durée calculée sur la vraie longueur de la courbe lissée
+        const seconds = (pathLength(smooth(points)) * map.scale * 1024) / SPEED.rush;
+        return {
+          id: newId(),
+          kind: "path",
+          player: s,
+          points,
+          startTime: start,
+          endTime: Math.min(ROUND_DURATION, Math.round((start + seconds) * 2) / 2),
+          style: "rush",
+          ...levelField,
+        };
+      });
+      setElements((els) => [...els, ...created]);
+      setSelectedIds(created.map((el) => el.id));
+      setFocusSpawns(group); // on garde visibles les chemins des spawns qu'on vient de tracer
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- levelField et spawns dérivent de `level` et `strat`
-    [map, player, previewTime, setElements, strat, level],
+    [map, player, previewTime, setElements, strat, level, focusSpawns],
   );
 
   function handleMapClick(p: Point) {
@@ -191,17 +199,38 @@ export default function StratEditor({ id }: { id: string }) {
     const el: StratElement = { id: newId(), kind: tool as UtilityKind, player, at: p, time: previewTime ?? 0, ...levelField };
     setElements((els) => [...els, el]);
     setSelectedIds([el.id]);
-    setFocusSpawn(player); // le stuff qu'on vient de poser reste visible
+    setFocusSpawns((f) => (f.includes(player) ? f : [player])); // le stuff qu'on vient de poser reste visible
   }
 
   function chooseTool(t: Tool) {
     setTool(t);
   }
 
-  // Clic sur un spawn : il devient le spawn actif, et on affiche / masque ses stuffs et chemins
-  function pickSpawn(slot: PlayerSlot) {
+  // Clic sur un spawn : il devient le spawn actif et on n'affiche que ses stuffs et chemins
+  // (re-clic = plus rien). Shift+clic : ajoute / retire ce spawn de la sélection.
+  function pickSpawn(slot: PlayerSlot, additive = false) {
     setPlayer(slot);
-    setFocusSpawn((f) => (f === slot ? null : slot));
+    setShowAll(false);
+    setFocusSpawns((f) =>
+      additive
+        ? f.includes(slot)
+          ? f.filter((s) => s !== slot)
+          : [...f, slot].sort()
+        : f.length === 1 && f[0] === slot
+          ? []
+          : [slot],
+    );
+  }
+
+  // « Afficher tous les stuffs » : on repasse aussi la timeline en « Tout afficher »,
+  // sinon les stuffs qui ne sont pas encore lancés à ce moment-là restent cachés
+  function toggleShowAll() {
+    const next = !showAll;
+    setShowAll(next);
+    if (next) {
+      setPlaying(false);
+      setPreviewTime(null);
+    }
   }
 
   // Raccourcis clavier
@@ -211,7 +240,7 @@ export default function StratEditor({ id }: { id: string }) {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
         setSelectedIds([]);
-        setFocusSpawn(null);
+        setFocusSpawns([]);
         setTool("select");
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length) deleteSelected();
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
@@ -222,7 +251,8 @@ export default function StratEditor({ id }: { id: string }) {
       } else if (e.ctrlKey || e.metaKey || e.altKey) return;
       else if (/^[1-5]$/.test(e.key)) {
         setPlayer(Number(e.key) as PlayerSlot);
-        setFocusSpawn(Number(e.key) as PlayerSlot);
+        setFocusSpawns([Number(e.key) as PlayerSlot]);
+        setShowAll(false);
       }
       else {
         const t = TOOLS.find((t) => t.key === e.key.toUpperCase());
@@ -364,9 +394,12 @@ export default function StratEditor({ id }: { id: string }) {
 
         <section className={`${card} p-4`}>
           <h4 className="label mb-1">Spawns · touches 1-5</h4>
-          <p className="mb-2.5 text-xs text-muted">Clique un spawn pour afficher ses stuffs et chemins sur la map.</p>
+          <p className="mb-2.5 text-xs text-muted">
+            Clique un spawn pour n&apos;afficher que ses stuffs et chemins. <b className="text-ink">Shift+clic</b> pour en
+            choisir plusieurs : un chemin tracé est alors donné à chacun.
+          </p>
           <button
-            onClick={() => setShowAll((v) => !v)}
+            onClick={toggleShowAll}
             className={`mb-2.5 flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
               showAll
                 ? "border-accent bg-accent-soft text-ink"
@@ -378,7 +411,7 @@ export default function StratEditor({ id }: { id: string }) {
           </button>
           <div className="space-y-1.5">
             {PLAYER_SLOTS.map((slot) => {
-              const focused = focusSpawn === slot;
+              const focused = focusSpawns.includes(slot);
               const paths = strat.elements.filter((el) => el.kind === "path" && el.player === slot).length;
               return (
                 <div
@@ -386,8 +419,8 @@ export default function StratEditor({ id }: { id: string }) {
                   className={`flex items-center gap-2 rounded-xl p-1 transition ${focused ? "bg-raised" : ""}`}
                 >
                   <button
-                    onClick={() => pickSpawn(slot)}
-                    title={focused ? "Masquer ses chemins" : "Afficher ses chemins"}
+                    onClick={(e) => pickSpawn(slot, e.shiftKey)}
+                    title={focused ? "Masquer ses stuffs (Shift+clic : sélection multiple)" : "Afficher ses stuffs (Shift+clic : en ajouter plusieurs)"}
                     className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-bold text-ground transition ${
                       focused ? "ring-2 ring-ink/80 ring-offset-2 ring-offset-panel" : "opacity-60 hover:opacity-100"
                     }`}
@@ -457,7 +490,8 @@ export default function StratEditor({ id }: { id: string }) {
             spawns={spawns}
             radar={radar}
             level={level}
-            focusSpawn={focusSpawn}
+            focusSpawns={focusSpawns}
+            playing={playing}
             showAll={showAll}
             onSpawnClick={pickSpawn}
             onMapClick={handleMapClick}
@@ -476,7 +510,7 @@ export default function StratEditor({ id }: { id: string }) {
               };
               setElements((els) => [...els, el]);
               setSelectedIds([el.id]);
-              setFocusSpawn(player); // le joueur qu'on vient de poser reste visible
+              setFocusSpawns((f) => (f.includes(player) ? f : [player])); // le joueur qu'on vient de poser reste visible
             }}
             onRotatePlayer={(eid, facing) =>
               setElements((els) => els.map((e) => (e.id === eid && e.kind === "player" ? { ...e, facing } : e)))

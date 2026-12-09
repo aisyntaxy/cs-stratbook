@@ -25,11 +25,12 @@ type Props = {
   // null = tout afficher ; sinon on affiche l'état du round à ce temps-là
   previewTime: number | null;
   spawns: Point[]; // 5 spawns du camp de la strat (index 0 = spawn 1)
-  focusSpawn: PlayerSlot | null; // spawn dont on affiche les stuffs et chemins
+  focusSpawns: PlayerSlot[]; // spawns dont on affiche les stuffs et chemins
+  playing: boolean; // lecture du round en cours : on montre tout
   showAll: boolean; // « Afficher tous les stuffs »
   radar: string; // image de l'étage affiché
   level: number; // étage affiché (0 = principal) : seuls ses éléments sont montrés
-  onSpawnClick: (slot: PlayerSlot) => void;
+  onSpawnClick: (slot: PlayerSlot, additive: boolean) => void;
   onMapClick: (p: Point) => void;
   onFreehandPath: (pts: Point[]) => void;
   onSelectionChange: (ids: string[]) => void;
@@ -49,13 +50,14 @@ const VB = 1000; // viewBox 0 → 1000
 type Rect = { a: Point; b: Point };
 
 export default function MapCanvas(props: Props) {
-  const { map, elements, tool, selectedIds, previewTime, spawns, focusSpawn, showAll } = props;
+  const { map, elements, tool, selectedIds, previewTime, spawns, focusSpawns, showAll } = props;
 
-  // Éléments visibles : uniquement ceux de l'étage affiché, et parmi eux ceux du spawn choisi,
-  // ceux sélectionnés, et tout pendant la lecture du round ou si « Afficher tous les stuffs » est activé
+  // Éléments visibles : uniquement ceux de l'étage affiché, et parmi eux ceux des spawns choisis,
+  // ceux sélectionnés, et tout pendant la lecture du round ou si « Afficher tous les stuffs » est activé.
+  // Sans spawn choisi : rien (bouger la timeline ne fait plus tout réapparaître).
   const isVisible = (el: StratElement) =>
     (el.level ?? 0) === props.level &&
-    (showAll || previewTime !== null || el.player === focusSpawn || selectedIds.includes(el.id));
+    (showAll || props.playing || focusSpawns.includes(el.player) || selectedIds.includes(el.id));
   const svgRef = useRef<SVGSVGElement>(null);
   const [radarOk, setRadarOk] = useState<boolean | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -237,17 +239,17 @@ export default function MapCanvas(props: Props) {
         {/* Spawns : petits carrés numérotés (clic = afficher / masquer les chemins de ce spawn) */}
         {spawns.map((s, i) => {
           const slot = (i + 1) as PlayerSlot;
-          const focused = focusSpawn === slot;
+          const focused = focusSpawns.includes(slot);
           const size = focused ? 24 : 20;
           return (
             <g
               key={slot}
               style={{ cursor: "pointer" }}
-              opacity={focusSpawn === null || focused ? 1 : 0.55}
+              opacity={focusSpawns.length === 0 || focused ? 1 : 0.55}
               onPointerDown={(e) => {
                 if (tool !== "select") return; // outil Chemin : on peut commencer le tracé sur le spawn
                 e.stopPropagation();
-                props.onSpawnClick(slot);
+                props.onSpawnClick(slot, e.shiftKey);
               }}
             >
               <rect

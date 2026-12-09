@@ -54,3 +54,19 @@ export async function deleteClips(paths: string[]) {
   // silencieux : un fichier orphelin n'est pas grave
   await createClient().storage.from(BUCKET).remove(paths);
 }
+
+// Copie les clips d'une strat vers une autre (duplication) : renvoie ancien chemin → nouveau chemin.
+// Un clip qui n'a pas pu être copié est simplement retiré de la copie.
+export async function copyClips(paths: string[], teamId: string, stratId: string) {
+  const storage = createClient().storage.from(BUCKET);
+  const moved = new Map<string, string>();
+  await Promise.all(
+    paths.map(async (from) => {
+      const ext = from.split(".").pop() ?? "mp4";
+      const to = `${teamId}/${stratId}/${crypto.randomUUID()}.${ext}`;
+      const { error } = await storage.copy(from, to);
+      if (!error) moved.set(from, to);
+    }),
+  );
+  return moved;
+}

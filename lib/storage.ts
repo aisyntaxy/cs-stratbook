@@ -1,5 +1,6 @@
 // Stockage des strats dans Supabase (table `strats`).
 // La sécurité (qui voit quoi) est gérée par la RLS : un joueur ne voit que les strats de ses équipes.
+import { copyClips } from "./clips";
 import { DEFAULT_MAP } from "./maps";
 import { createClient } from "./supabase/client";
 import type { Side, Strat } from "./types";
@@ -92,4 +93,36 @@ export async function createStrat(teamId: string, side: Side, map: string = DEFA
     .single();
   if (error) throw error;
   return fromRow(data as StratRow);
+}
+
+// Duplique une strat : nouveaux identifiants pour les éléments, clips copiés dans le dossier de la copie
+export async function duplicateStrat(strat: Strat): Promise<Strat> {
+  const { data, error } = await createClient()
+    .from("strats")
+    .insert({
+      team_id: strat.teamId,
+      name: `${strat.name} (copie)`,
+      map: strat.map,
+      side: strat.side,
+      type: strat.type,
+      description: strat.description,
+      players: strat.players,
+      elements: [],
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  const copy = fromRow(data as StratRow);
+  const clipPaths = strat.elements.flatMap((el) => ("clipPath" in el && el.clipPath ? [el.clipPath] : []));
+  const moved = await copyClips(clipPaths, copy.teamId, copy.id);
+  copy.elements = strat.elements.map((el) => {
+    const clone = { ...el, id: newId() };
+    if ("clipPath" in clone && clone.clipPath) {
+      const to = moved.get(clone.clipPath);
+      if (to) clone.clipPath = to;
+      else delete clone.clipPath;
+    }
+    return clone;
+  });
+  return saveStrat(copy);
 }
